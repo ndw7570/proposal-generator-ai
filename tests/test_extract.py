@@ -102,3 +102,50 @@ def test_real_samples():
         r = extract_text(f)
         assert r.status == "ok", (f.name, r.status)
         assert len(r.text) >= 100, f.name
+
+
+def _fake_ole(flags, body=b""):
+    class FakeOle:
+        def __init__(self, path):
+            pass
+
+        def openstream(self, name):
+            if name == "FileHeader":
+                header = bytearray(256)
+                struct.pack_into("<I", header, 36, flags)
+                return io.BytesIO(bytes(header))
+            return io.BytesIO(body)
+
+        def listdir(self):
+            return [["FileHeader"], ["BodyText", "Section0"]]
+
+        def close(self):
+            pass
+
+    return FakeOle
+
+
+def test_hwp_password_flag(tmp_path, monkeypatch):
+    p = tmp_path / "pw.hwp"
+    p.write_bytes(b"dummy")
+    monkeypatch.setattr(ex.olefile, "OleFileIO", _fake_ole(0x02 | 0x01))  # 압축 + 암호 설정
+    assert extract_text(p).status == "암호화 문서"
+
+
+def test_hwp_decompress_cap(tmp_path, monkeypatch):
+    import zlib as _z
+    p = tmp_path / "bomb.hwp"
+    p.write_bytes(b"dummy")
+    comp = _z.compressobj(9, _z.DEFLATED, -15)
+    body = comp.compress(b"\x00" * 5_000_000) + comp.flush()
+    monkeypatch.setattr(ex.olefile, "OleFileIO", _fake_ole(0x01, body))
+    monkeypatch.setattr(ex, "MAX_STREAM_BYTES", 1_000_000)
+    assert extract_text(p).status == "오류: 압축 해제 한도 초과"
+
+
+def test_hwpx_section_cap(tmp_path, monkeypatch):
+    p = tmp_path / "big.hwpx"
+    with zipfile.ZipFile(p, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("Contents/section0.xml", "<hp:p><hp:t>" + "가" * 100_000 + "</hp:t></hp:p>")
+    monkeypatch.setattr(ex, "MAX_STREAM_BYTES", 1000)
+    assert extract_text(p).status == "오류: 압축 해제 한도 초과"

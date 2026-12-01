@@ -99,3 +99,33 @@ def test_warning_attached(tmp_path):
     bad_sum = _answer("A", (("가", 30), ("나", 60)))
     rep = analyze_files([f], ByFileClient({}, bad_sum), tmp_path / "w")
     assert rep.결과[0].경고 == ["대항목 합 90 ≠ 총점 100"]
+
+
+def test_broken_zip_entry_does_not_stop_others(tmp_path):
+    z = tmp_path / "pw.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("secret.hwpx", b"x")
+    _mark_first_entry_encrypted(z)
+    good = _hwpx(tmp_path / "good.hwpx", TABLE)
+    rep = analyze_files([z, good], ByFileClient({}, _answer("A")), tmp_path / "w")
+    status = {f.파일: f.상태 for f in rep.파일들}
+    assert status["secret.hwpx"].startswith("오류:")
+    assert status["good.hwpx"] == "ok · 판정 A"
+    assert len(rep.결과) == 1
+
+
+def test_empty_item_results_from_different_files_kept(tmp_path):
+    a = _hwpx(tmp_path / "a.hwpx", TABLE)
+    b = _hwpx(tmp_path / "b.hwpx", TABLE)
+    rep = analyze_files([a, b], ByFileClient({}, _answer("D")), tmp_path / "w")
+    assert sorted(r.채점표.출처.파일 for r in rep.결과) == ["a.hwpx", "b.hwpx"]
+
+
+def _mark_first_entry_encrypted(path):
+    """zipfile 은 쓰기 때 암호 비트를 지우므로, 첫 항목의 지역·중앙 헤더 플래그를 직접 켠다."""
+    data = bytearray(path.read_bytes())
+    assert data[:4] == b"PK"
+    data[6] |= 0x1
+    c = data.find(b"PK")
+    data[c + 8] |= 0x1
+    path.write_bytes(bytes(data))

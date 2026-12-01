@@ -68,3 +68,27 @@ def test_health_reports_model(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "m1")
     r = TestClient(create_app(tmp_root=tmp_path)).get("/api/health")
     assert r.json() == {"llm": "http://llm.test/v1", "model": "m1"}
+
+
+def test_same_name_uploads_both_analyzed(tmp_path):
+    files = [("files", ("same.hwpx", _hwpx_bytes(TABLE), "application/octet-stream")),
+             ("files", ("same.hwpx", _hwpx_bytes("선착순 모집"), "application/octet-stream"))]
+    body = _client(tmp_path).post("/api/analyze", files=files).json()
+    assert sorted(f["상태"] for f in body["파일들"]) == ["ok · 판정 A", "ok · 후보 없음"]
+
+
+def test_limited_copy_stops_reading_early(tmp_path):
+    import pytest
+
+    from notice_analyzer.web import _copy_limited
+
+    class Stream:
+        reads = 0
+
+        def read(self, n):
+            Stream.reads += 1
+            return b"x" * n
+
+    with pytest.raises(OverflowError):
+        _copy_limited(Stream(), tmp_path / "o.bin", limit=10, chunk=4)
+    assert Stream.reads <= 4

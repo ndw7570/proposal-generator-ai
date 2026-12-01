@@ -14,6 +14,19 @@ from .llm import LLMClient, OpenAICompatClient
 from .pipeline import analyze_files
 
 MAX_BYTES = 50 * 1024 * 1024
+_CHUNK = 1024 * 1024
+
+
+def _copy_limited(src, dst: Path, limit: int, chunk: int = _CHUNK) -> int:
+    """src 를 dst 로 복사하되 limit 를 넘는 순간 멈춘다(전체를 메모리에 올린 뒤 검사하지 않게)."""
+    written = 0
+    with dst.open("wb") as out:
+        while data := src.read(chunk):
+            written += len(data)
+            if written > limit:
+                raise OverflowError
+            out.write(data)
+    return written
 _INDEX = Path(__file__).with_name("static") / "index.html"
 
 
@@ -40,15 +53,17 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
             up = Path(tmp) / "upload"
             up.mkdir()
-            saved, total = [], 0
-            for f in files:
-                data = f.file.read()
-                total += len(data)
-                if total > max_bytes:
-                    raise HTTPException(413, f"업로드 합계가 {max_bytes // (1024 * 1024)}MB 를 넘습니다")
+            saved, remaining = [], max_bytes
+            for i, f in enumerate(files):
                 name = Path((f.filename or "upload").replace("\\", "/")).name or "upload"
-                path = up / name
-                path.write_bytes(data)
+                # 다른 폴더에서 받은 같은 이름 파일(공고문.hwp 등)이 서로 덮어쓰지 않게 순번 폴더에 둔다.
+                slot = up / f"{i:03d}"
+                slot.mkdir()
+                path = slot / name
+                try:
+                    remaining -= _copy_limited(f.file, path, remaining)
+                except OverflowError:
+                    raise HTTPException(413, f"업로드 합계가 {max_bytes // (1024 * 1024)}MB 를 넘습니다")
                 saved.append(path)
             report = analyze_files(saved, client, Path(tmp) / "work")
             return report.model_dump()

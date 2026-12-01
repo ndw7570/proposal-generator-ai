@@ -61,7 +61,8 @@ class OpenAICompatClient:
             body["reasoning_effort"] = self.reasoning_effort
         r = self._http.post(self.url, json=body)
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        # 사고형 모델은 생각만 하다 끊기면 content 를 null 로 준다(관측). 빈 답으로 바꿔 판정실패로 흘려보낸다.
+        return r.json()["choices"][0]["message"]["content"] or ""
 
 
 def parse_json_reply(reply: str) -> dict:
@@ -93,7 +94,7 @@ def parse_json_reply(reply: str) -> dict:
 def analyze_candidate(client: LLMClient, cand: Candidate) -> Rubric:
     try:
         reply = client.complete(SYSTEM_PROMPT, f"파일: {cand.file}\n\n{cand.text}")
-    except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
         # 시간 초과·서버 오류도 이 구간만 실패로 남기고 다른 파일 분석은 계속한다.
         return Rubric(유형="판정실패", 출처=Source(파일=cand.file, 근거=f"LLM 호출 실패: {type(e).__name__}"))
     try:

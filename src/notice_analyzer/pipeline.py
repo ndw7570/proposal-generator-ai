@@ -31,6 +31,9 @@ class AnalysisReport(BaseModel):
 
 def _dedupe_key(r: Rubric) -> tuple:
     # 같은 평가표가 hwp·pdf 로 함께 첨부되는 일이 흔하다. 항목 이름과 배점이 같으면 같은 표로 본다.
+    # 항목이 빈 결과(C·D 등)는 비교할 내용이 없으므로 파일별로 따로 둔다.
+    if not r.항목:
+        return r.유형, r.출처.파일
     return r.유형, tuple((it.대항목.replace(" ", ""), it.배점) for it in r.항목)
 
 
@@ -39,7 +42,11 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
     results: list[RubricResult] = []
     seen: set[tuple] = set()
 
-    for path in unpack_uploads(paths, workdir):
+    unpack_errors: list[tuple[str, str]] = []
+    unpacked = unpack_uploads(paths, workdir, unpack_errors)
+    statuses.extend(FileStatus(파일=name, 상태=reason) for name, reason in unpack_errors)
+
+    for path in unpacked:
         ext = extract_text(path)
         if ext.status != "ok":
             statuses.append(FileStatus(파일=path.name, 상태=ext.status))

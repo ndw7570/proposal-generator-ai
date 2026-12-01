@@ -13,7 +13,9 @@ import pymupdf
 
 HWPTAG_PARA_TEXT = 67
 _HWP_FLAG_COMPRESSED = 0x01
+_HWP_FLAG_PASSWORD = 0x02  # 암호 설정 문서
 _HWP_FLAG_ENCRYPTED = 0x04  # 배포용(암호화) 문서
+MAX_STREAM_BYTES = 100 * 1024 * 1024  # 한 스트림을 풀었을 때 상한(압축 폭탄 방지)
 
 
 @dataclass
@@ -23,6 +25,10 @@ class ExtractResult:
 
 
 class _Encrypted(Exception):
+    pass
+
+
+class _TooBig(Exception):
     pass
 
 
@@ -39,7 +45,14 @@ def _hwpx(path: Path) -> str:
             key=lambda n: int(re.search(r"\d+", n.rsplit("/", 1)[1]).group()),
         )
         for name in sections:
-            xml = z.read(name).decode("utf-8", "replace")
+            info = z.getinfo(name)
+            if info.file_size > MAX_STREAM_BYTES:
+                raise _TooBig
+            with z.open(info) as f:
+                raw = f.read(MAX_STREAM_BYTES + 1)
+            if len(raw) > MAX_STREAM_BYTES:
+                raise _TooBig
+            xml = raw.decode("utf-8", "replace")
             for para in xml.split("</hp:p>"):
                 lines.append("".join(re.findall(r"<hp:t(?:\s[^>]*)?>([^<]*)</hp:t>", para)))
     return html.unescape("\n".join(lines)).strip()
@@ -72,7 +85,7 @@ def _hwp(path: Path) -> str:
     try:
         header = ole.openstream("FileHeader").read()
         flags = struct.unpack_from("<I", header, 36)[0]
-        if flags & _HWP_FLAG_ENCRYPTED:
+        if flags & (_HWP_FLAG_ENCRYPTED | _HWP_FLAG_PASSWORD):
             raise _Encrypted
         sections = sorted(
             (s for s in ole.listdir() if s[0] == "BodyText"),
@@ -82,7 +95,10 @@ def _hwp(path: Path) -> str:
         for s in sections:
             data = ole.openstream(s).read()
             if flags & _HWP_FLAG_COMPRESSED:
-                data = zlib.decompress(data, -15)
+                d = zlib.decompressobj(-15)
+                data = d.decompress(data, MAX_STREAM_BYTES + 1)
+                if len(data) > MAX_STREAM_BYTES:
+                    raise _TooBig
             pos = 0
             while pos + 4 <= len(data):
                 h = struct.unpack_from("<I", data, pos)[0]
@@ -111,6 +127,8 @@ def extract_text(path: Path) -> ExtractResult:
         text = reader(path)
     except _Encrypted:
         return ExtractResult(None, "암호화 문서")
+    except _TooBig:
+        return ExtractResult(None, "오류: 압축 해제 한도 초과")
     except Exception as e:  # 깨진 파일 하나가 전체 분석을 멈추지 않게 한다
         return ExtractResult(None, f"오류: {type(e).__name__}")
     if not text or not text.strip():

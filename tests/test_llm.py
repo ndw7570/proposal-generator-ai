@@ -141,3 +141,12 @@ def test_settings_reasoning_effort(tmp_path, monkeypatch):
     env.write_text("LLM_REASONING_EFFORT=none\n", encoding="utf-8")
     assert Settings.load(env).llm_reasoning_effort == "none"
     assert Settings.load(tmp_path / "없음.env").llm_reasoning_effort is None
+
+
+def test_null_content_marks_failed():
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": None}}]})
+
+    c = OpenAICompatClient("http://l/v1", "m", transport=httpx.MockTransport(handler))
+    r = analyze_candidate(c, CAND)
+    assert r.유형 == "판정실패"
