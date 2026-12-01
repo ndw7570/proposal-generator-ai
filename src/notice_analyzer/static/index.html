@@ -5,114 +5,135 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>공고 분석 - 채점 기준 추출</title>
 <style>
-  :root { --ink:#1d2433; --muted:#667085; --line:#e4e7ec; --brand:#1f3864; --warn:#fff4d6; --bg:#f7f8fa; }
+  :root { --ink:#1d2433; --muted:#667085; --line:#e4e7ec; --brand:#1f3864; --warn:#fff4d6; --bg:#f7f8fa; --sel:#eef2fb; }
   * { box-sizing: border-box; }
   body { margin:0; font-family: "Pretendard","Malgun Gothic",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
-  header { background:var(--brand); color:#fff; padding:16px 28px; }
-  header h1 { margin:0; font-size:20px; }
-  header p { margin:4px 0 0; font-size:13px; opacity:.8; }
-  main { max-width:1080px; margin:24px auto; padding:0 20px; }
-  #drop { border:2px dashed #98a2b3; border-radius:12px; background:#fff; padding:36px; text-align:center; cursor:pointer; }
-  #drop.over { border-color:var(--brand); background:#eef2fb; }
-  #drop b { font-size:16px; }
-  #drop small { display:block; color:var(--muted); margin-top:6px; }
-  #picked { margin:10px 0 0; color:var(--muted); font-size:13px; }
-  .bar { display:flex; gap:8px; margin:14px 0; align-items:center; }
-  button { border:0; border-radius:8px; padding:9px 16px; font-size:14px; cursor:pointer; background:var(--brand); color:#fff; }
-  button.sub { background:#fff; color:var(--brand); border:1px solid var(--brand); }
-  button:disabled { opacity:.45; cursor:default; }
-  #msg { font-size:13px; color:var(--muted); }
-  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin:16px 0; }
-  section h2 { margin:0 0 12px; font-size:16px; }
+  header { background:var(--brand); color:#fff; padding:14px 24px; display:flex; align-items:center; gap:24px; }
+  header h1 { margin:0; font-size:19px; }
+  nav button { background:transparent; color:#cdd6ea; border:0; padding:8px 12px; font-size:14px; cursor:pointer; border-radius:6px; }
+  nav button.on { background:#fff; color:var(--brand); font-weight:600; }
+  main { max-width:1360px; margin:18px auto; padding:0 18px; }
+  .pane { display:none; }
+  .pane.on { display:block; }
+  .split { display:grid; grid-template-columns: minmax(420px, 46%) 1fr; gap:16px; align-items:start; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .filters { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .filters input[type=search] { flex:1; min-width:160px; padding:8px 10px; border:1px solid #d0d5dd; border-radius:8px; font-size:14px; }
+  select { padding:7px 8px; border:1px solid #d0d5dd; border-radius:8px; font-size:14px; }
+  label.chk { font-size:13px; color:#344054; display:flex; gap:4px; align-items:center; }
+  .count { font-size:12px; color:var(--muted); margin:0 0 6px; }
+  .list { max-height: calc(100vh - 210px); overflow:auto; border-top:1px solid var(--line); }
+  .row { padding:10px 6px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .row:hover { background:#fafbfc; }
+  .row.sel { background:var(--sel); }
+  .row .t { font-size:14px; font-weight:600; line-height:1.35; }
+  .row .m { font-size:12px; color:var(--muted); margin-top:3px; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px; background:#eef2fb; color:var(--brand); margin-right:4px; }
+  .tag.ok { background:#e7f6ec; color:#1a7f37; }
+  button.act { border:0; border-radius:8px; padding:9px 16px; font-size:14px; cursor:pointer; background:var(--brand); color:#fff; }
+  button.act.sub { background:#fff; color:var(--brand); border:1px solid var(--brand); }
+  button.act:disabled { opacity:.45; cursor:default; }
+  .bar { display:flex; gap:8px; align-items:center; margin:12px 0; flex-wrap:wrap; }
+  .msg { font-size:13px; color:var(--muted); }
+  .msg.err { color:#b42318; }
+  .detail h2 { margin:0 0 6px; font-size:17px; line-height:1.4; }
+  .detail .meta { color:var(--muted); font-size:13px; margin:3px 0; }
+  .detail .summary { white-space:pre-wrap; font-size:13px; color:#344054; background:#f9fafb; border-radius:8px; padding:10px; max-height:160px; overflow:auto; }
+  .files { font-size:13px; margin:8px 0; padding-left:18px; }
+  .empty { color:var(--muted); font-size:14px; }
+  section.res { border-top:1px solid var(--line); margin-top:14px; padding-top:12px; }
+  section.res h3 { margin:0 0 8px; font-size:15px; }
   table { width:100%; border-collapse:collapse; font-size:14px; }
-  th, td { border-bottom:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 9px; text-align:left; vertical-align:top; }
   th { background:#f2f4f7; font-weight:600; }
   td.num, th.num { text-align:right; white-space:nowrap; width:70px; }
   tr.big td { font-weight:600; background:#fafbfc; }
-  tr.sub td:first-child { padding-left:28px; color:#344054; }
-  .tag { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#eef2fb; color:var(--brand); margin-right:6px; }
-  .warn { background:var(--warn); border-radius:8px; padding:8px 12px; margin:10px 0; font-size:13px; }
-  .meta { color:var(--muted); font-size:13px; margin:8px 0 0; }
-  details { margin-top:10px; font-size:13px; color:#475467; }
+  tr.sub td:first-child { padding-left:26px; color:#344054; }
+  .warn { background:var(--warn); border-radius:8px; padding:7px 11px; margin:8px 0; font-size:13px; }
+  details { margin-top:8px; font-size:13px; color:#475467; }
   details pre { white-space:pre-wrap; background:#f9fafb; padding:10px; border-radius:6px; }
-  .empty { color:var(--muted); }
+  #drop { border:2px dashed #98a2b3; border-radius:12px; background:#fff; padding:32px; text-align:center; cursor:pointer; }
+  #drop.over { border-color:var(--brand); background:var(--sel); }
+  #drop small { display:block; color:var(--muted); margin-top:6px; }
 </style>
 </head>
 <body>
 <header>
   <h1>공고 분석 · 채점 기준 추출</h1>
-  <p>공고문과 첨부(pdf, hwpx, hwp, zip)를 올리면 평가항목과 배점을 뽑습니다. 파일은 분석 후 서버에 남지 않습니다.</p>
+  <nav>
+    <button data-pane="p-list" class="on">공고 목록</button>
+    <button data-pane="p-upload">직접 올리기</button>
+  </nav>
 </header>
 <main>
-  <div id="drop" tabindex="0">
-    <b>파일을 끌어다 놓거나 눌러서 고르세요</b>
-    <small>공고문 + 붙임 파일을 함께 올리세요. 평가표가 첨부 쪽에만 있는 경우가 많습니다.</small>
-    <input id="file" type="file" multiple accept=".pdf,.hwp,.hwpx,.zip" hidden>
+  <!-- 공고 목록 → 가져오기 → 채점표 분석하기 -->
+  <div id="p-list" class="pane on">
+    <div class="split">
+      <div class="card">
+        <div class="filters">
+          <input id="q" type="search" placeholder="공고명·기관 검색">
+          <select id="field">
+            <option value="">전체 분야</option>
+            <option>기술</option><option>창업</option><option>경영</option><option>인력</option>
+            <option>수출</option><option>내수</option><option>금융</option><option>기타</option>
+          </select>
+          <label class="chk"><input id="nofin" type="checkbox" checked>금융 제외</label>
+          <button id="reload" class="act sub" title="기업마당에서 다시 불러오기">새로고침</button>
+        </div>
+        <p id="count" class="count">불러오는 중…</p>
+        <div id="list" class="list"></div>
+      </div>
+      <div class="card detail" id="detail">
+        <p class="empty">왼쪽 공고 목록에서 공고를 고르세요.</p>
+      </div>
+    </div>
   </div>
-  <div id="picked"></div>
-  <div class="bar">
-    <button id="run" disabled>분석</button>
-    <button id="dl" class="sub" disabled>JSON 내려받기</button>
-    <span id="msg"></span>
+
+  <!-- 직접 올리기 (기업마당에 없는 공고용) -->
+  <div id="p-upload" class="pane">
+    <div class="card">
+      <div id="drop" tabindex="0">
+        <b>파일을 끌어다 놓거나 눌러서 고르세요</b>
+        <small>기업마당에 없는 공고(IRIS 등)용. 공고문과 붙임 파일을 함께 올리세요. pdf, hwpx, hwp, zip</small>
+        <input id="file" type="file" multiple accept=".pdf,.hwp,.hwpx,.zip" hidden>
+      </div>
+      <p id="picked" class="msg"></p>
+      <div class="bar">
+        <button id="run" class="act" disabled>채점표 분석하기</button>
+        <button id="dl" class="act sub" disabled>JSON 내려받기</button>
+        <span id="umsg" class="msg"></span>
+      </div>
+      <div id="uout"></div>
+    </div>
   </div>
-  <div id="out"></div>
 </main>
 <script>
 (() => {
   const TYPE = { A: "A 사업계획서 평가표", B: "B 정량 배점표", C: "C 융자 신용평가표", D: "D 언급만" };
   const $ = (id) => document.getElementById(id);
-  const drop = $("drop"), input = $("file"), run = $("run"), dl = $("dl"), msg = $("msg"), out = $("out");
-  let files = [], last = null;
-
-  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (v) => (v === null || v === undefined ? "-" : v);
 
-  function pick(list) {
-    files = Array.from(list);
-    $("picked").textContent = files.length ? files.map((f) => f.name).join(", ") : "";
-    run.disabled = !files.length;
+  async function api(url, opts) {
+    const r = await fetch(url, opts);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+    return body;
   }
-  drop.addEventListener("click", () => input.click());
-  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") input.click(); });
-  input.addEventListener("change", () => pick(input.files));
-  ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
-  ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", (e) => pick(e.dataTransfer.files));
 
-  run.addEventListener("click", async () => {
-    const fd = new FormData();
-    files.forEach((f) => fd.append("files", f));
-    run.disabled = true; dl.disabled = true; out.innerHTML = "";
-    msg.textContent = "분석 중… 로컬 LLM 응답에 수십 초 걸릴 수 있습니다.";
-    try {
-      const r = await fetch("/api/analyze", { method: "POST", body: fd });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
-      last = await r.json();
-      render(last);
-      msg.textContent = `완료: 채점표 ${last["결과"].length}개`;
-      dl.disabled = false;
-    } catch (err) {
-      msg.textContent = "실패: " + err.message;
-    } finally {
-      run.disabled = !files.length;
-    }
-  });
+  // ---------- 탭 ----------
+  document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === b.dataset.pane));
+  }));
 
-  dl.addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(last, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "채점기준.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  });
-
-  function render(rep) {
+  // ---------- 결과 표 (두 탭 공용) ----------
+  function renderReport(rep) {
     const rows = rep["파일들"].map((f) =>
       `<tr><td>${esc(f["파일"])}</td><td>${esc(f["상태"])}</td><td class="num">${f["후보수"]}</td></tr>`).join("");
-    let html = `<section><h2>파일별 처리</h2><table><tr><th>파일</th><th>상태</th><th class="num">후보</th></tr>${rows}</table></section>`;
+    let html = `<section class="res"><h3>파일별 처리</h3><table><tr><th>파일</th><th>상태</th><th class="num">후보</th></tr>${rows}</table></section>`;
     if (!rep["결과"].length) {
-      html += `<section><p class="empty">채점표를 찾지 못했습니다. 평가표가 별도 첨부(붙임·시행지침)에 있는지 확인해 함께 올려 보세요.</p></section>`;
+      html += `<section class="res"><p class="empty">채점표를 찾지 못했습니다. 평가표가 공고문에 없거나(선착순·요건 심사), 이미지 파일일 수 있습니다.</p></section>`;
     }
     rep["결과"].forEach((res) => {
       const r = res["채점표"];
@@ -124,8 +145,8 @@
       const warns = res["경고"].map((w) => `<div class="warn">⚠ ${esc(w)} - 원문과 대조해 주세요</div>`).join("");
       const extra = [["척도", r["척도"]], ["정량기준", r["정량기준"].join(" / ")], ["가점", r["가점"].join(" / ")], ["감점", r["감점"].join(" / ")]]
         .filter(([, v]) => v).map(([k, v]) => `<p class="meta"><b>${k}</b> ${esc(v)}</p>`).join("");
-      html += `<section>
-        <h2><span class="tag">${esc(TYPE[r["유형"]] || r["유형"])}</span>${esc(r["출처"]["파일"])}</h2>
+      html += `<section class="res">
+        <h3><span class="tag">${esc(TYPE[r["유형"]] || r["유형"])}</span>${esc(r["출처"]["파일"])}</h3>
         <p class="meta">평가단계 ${esc(r["평가단계"] || "-")} · 총점 ${num(r["총점"])}</p>
         ${warns}
         ${items ? `<table><tr><th>평가항목</th><th class="num">배점</th></tr>${items}</table>` : `<p class="empty">항목 표 없음</p>`}
@@ -133,8 +154,145 @@
         <details><summary>근거 원문</summary><pre>${esc(r["출처"]["근거"])}</pre></details>
       </section>`;
     });
-    out.innerHTML = html;
+    return html;
   }
+
+  // ---------- 공고 목록 ----------
+  let notices = [], selected = null, timer = null;
+
+  async function loadList(refresh = false) {
+    $("count").textContent = "불러오는 중…";
+    $("count").classList.remove("err");
+    const p = new URLSearchParams({ q: $("q").value, field: $("field").value, exclude_finance: $("nofin").checked, refresh });
+    try {
+      const body = await api(`/api/notices?${p}`);
+      notices = body["공고"];
+      $("count").textContent = `${notices.length}건 표시 (전체 ${body["전체"]}건)`;
+      drawList();
+    } catch (e) {
+      $("count").textContent = "목록을 불러오지 못했습니다: " + e.message;
+      $("count").classList.add("err");
+      $("list").innerHTML = "";
+    }
+  }
+
+  function drawList() {
+    $("list").innerHTML = notices.map((n) => `
+      <div class="row ${n["공고ID"] === selected ? "sel" : ""}" data-id="${esc(n["공고ID"])}">
+        <div class="t">${esc(n["공고명"])}</div>
+        <div class="m"><span class="tag">${esc(n["대분류"])}</span>${n["저장됨"] ? '<span class="tag ok">저장됨</span>' : ""}
+          ${esc(n["소관기관"])} · ${esc(n["신청기간"])}</div>
+      </div>`).join("") || `<p class="empty" style="padding:12px">조건에 맞는 공고가 없습니다.</p>`;
+  }
+
+  $("list").addEventListener("click", (e) => {
+    const row = e.target.closest(".row");
+    if (row) openDetail(row.dataset.id);
+  });
+  $("q").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => loadList(), 300); });
+  $("field").addEventListener("change", () => loadList());
+  $("nofin").addEventListener("change", () => loadList());
+  $("reload").addEventListener("click", () => loadList(true));
+
+  async function openDetail(id) {
+    selected = id;
+    drawList();
+    const d = await api(`/api/notices/${encodeURIComponent(id)}`).catch((e) => ({ error: e.message }));
+    if (d.error) { $("detail").innerHTML = `<p class="msg err">${esc(d.error)}</p>`; return; }
+    const n = d["공고"] || {};
+    const saved = d["저장파일"];
+    const remote = (n["파일"] || []).map((f) => `<li>${esc(f["이름"])} <span class="tag">${esc(f["구분"])}</span></li>`).join("");
+    $("detail").innerHTML = `
+      <h2>${esc(n["공고명"] || id)}</h2>
+      <p class="meta">${esc(n["대분류"])} · ${esc(n["중분류"])} · 대상 ${esc(n["대상"])}</p>
+      <p class="meta">${esc(n["소관기관"])} / ${esc(n["수행기관"])} · 신청기간 ${esc(n["신청기간"])}</p>
+      ${n["상세링크"] ? `<p class="meta"><a href="${esc(n["상세링크"])}" target="_blank" rel="noopener">기업마당에서 보기</a></p>` : ""}
+      ${n["요약"] ? `<div class="summary">${esc(n["요약"])}</div>` : ""}
+      <p class="meta" style="margin-top:10px"><b>공고 파일</b> ${remote ? "" : "(없음)"}</p>
+      <ul class="files">${remote}</ul>
+      <div class="bar">
+        <button id="b-fetch" class="act">${saved.length ? "다시 가져오기" : "가져오기"}</button>
+        <button id="b-analyze" class="act" ${saved.length ? "" : "disabled"}>채점표 분석하기</button>
+        <button id="b-dl" class="act sub" ${d["결과"] ? "" : "disabled"}>JSON 내려받기</button>
+      </div>
+      <p id="dmsg" class="msg">${saved.length ? `저장됨: ${saved.map(esc).join(", ")}` : "가져오기를 누르면 공고문과 첨부를 자동으로 저장합니다."}</p>
+      <div id="dout">${d["결과"] ? renderReport(d["결과"]) : ""}</div>`;
+    let last = d["결과"];
+    $("b-fetch").onclick = async () => {
+      setBusy(true, "공고문과 첨부를 내려받는 중…");
+      try {
+        const r = await api(`/api/notices/${encodeURIComponent(id)}/fetch`, { method: "POST" });
+        const fail = r["실패"].length ? ` · 실패 ${r["실패"].map((x) => `${esc(x[0])}(${esc(x[1])})`).join(", ")}` : "";
+        await loadList();
+        await openDetail(id);
+        $("dmsg").innerHTML = `저장 완료: ${r["저장"].map(esc).join(", ") || "없음"}${fail}`;
+      } catch (e) { setBusy(false); msg("가져오기 실패: " + e.message, true); }
+    };
+    $("b-analyze").onclick = async () => {
+      setBusy(true, "채점표 분석 중… 로컬 LLM 응답에 1~3분 걸릴 수 있습니다.");
+      try {
+        last = await api(`/api/notices/${encodeURIComponent(id)}/analyze`, { method: "POST" });
+        $("dout").innerHTML = renderReport(last);
+        setBusy(false);
+        msg(`분석 완료: 채점표 ${last["결과"].length}개`);
+        $("b-dl").disabled = false;
+      } catch (e) { setBusy(false); msg("분석 실패: " + e.message, true); }
+    };
+    $("b-dl").onclick = () => download(last, `채점기준_${id}.json`);
+  }
+
+  function setBusy(on, text) {
+    ["b-fetch", "b-analyze"].forEach((k) => { if ($(k)) $(k).disabled = on; });
+    if (!on && $("b-analyze")) $("b-analyze").disabled = false;
+    if (text) msg(text);
+  }
+  function msg(text, err = false) {
+    const m = $("dmsg");
+    if (!m) return;
+    m.textContent = text;
+    m.classList.toggle("err", err);
+  }
+  function download(obj, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  // ---------- 직접 올리기 ----------
+  const drop = $("drop"), input = $("file");
+  let files = [], ulast = null;
+  function pick(list) {
+    files = Array.from(list);
+    $("picked").textContent = files.map((f) => f.name).join(", ");
+    $("run").disabled = !files.length;
+  }
+  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") input.click(); });
+  input.addEventListener("change", () => pick(input.files));
+  ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => pick(e.dataTransfer.files));
+  $("run").addEventListener("click", async () => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    $("run").disabled = true; $("dl").disabled = true; $("uout").innerHTML = "";
+    $("umsg").textContent = "분석 중… 로컬 LLM 응답에 1~3분 걸릴 수 있습니다.";
+    try {
+      ulast = await api("/api/analyze", { method: "POST", body: fd });
+      $("uout").innerHTML = renderReport(ulast);
+      $("umsg").textContent = `완료: 채점표 ${ulast["결과"].length}개`;
+      $("dl").disabled = false;
+    } catch (e) {
+      $("umsg").textContent = "실패: " + e.message;
+    } finally {
+      $("run").disabled = !files.length;
+    }
+  });
+  $("dl").addEventListener("click", () => download(ulast, "채점기준.json"));
+
+  loadList();
 })();
 </script>
 </body>

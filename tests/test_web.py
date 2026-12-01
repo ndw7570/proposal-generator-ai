@@ -92,3 +92,9 @@ def test_limited_copy_stops_reading_early(tmp_path):
     with pytest.raises(OverflowError):
         _copy_limited(Stream(), tmp_path / "o.bin", limit=10, chunk=4)
     assert Stream.reads <= 4
+
+
+def test_index_has_notice_flow(tmp_path):
+    text = _client(tmp_path).get("/").text
+    for label in ("공고 목록", "가져오기", "채점표 분석하기", "직접 올리기"):
+        assert label in text, label
