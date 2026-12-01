@@ -1,0 +1,129 @@
+import io
+import json
+import zipfile
+
+import httpx
+from fastapi.testclient import TestClient
+
+from notice_analyzer.bizinfo import BizinfoError, Notice, RemoteFile
+from notice_analyzer.store import NoticeStore
+from notice_analyzer.web import create_app
+
+PID = "PBLN_000000000128191"
+ANSWER = json.dumps({"유형": "A", "총점": 100,
+                     "항목": [{"대항목": "수행계획", "배점": 60}, {"대항목": "창의성", "배점": 40}]},
+                    ensure_ascii=False)
+
+
+def hwpx(text: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Contents/section0.xml", f"<hs:sec><hp:p><hp:t>{text}</hp:t></hp:p></hs:sec>")
+    return buf.getvalue()
+
+
+class FakeLLM:
+    calls = 0
+
+    def complete(self, system, user):
+        FakeLLM.calls += 1
+        return ANSWER
+
+
+class FakeBizinfo:
+    def __init__(self, notices=None, error=None):
+        self.notices, self.error, self.calls = notices or [], error, 0
+
+    def fetch_all(self):
+        self.calls += 1
+        if self.error:
+            raise BizinfoError(self.error)
+        return self.notices
+
+
+def make(tmp_path, notices=None, error=None, files=None):
+    files = files if files is not None else {"https://f/p": hwpx("평가항목 배점 수행계획 60 창의성 40")}
+
+    def handler(request):
+        body = files.get(str(request.url))
+        return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
+
+    biz = FakeBizinfo(notices if notices is not None else [
+        Notice(공고ID=PID, 공고명="AX 기술개발", 대분류="기술", 소관기관="중기부",
+               파일=[RemoteFile(이름="공고문.hwpx", 주소="https://f/p", 구분="공고문")]),
+        Notice(공고ID="PBLN_2", 공고명="정책자금 융자", 대분류="금융"),
+    ], error)
+    store = NoticeStore(tmp_path / "data", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    app = create_app(client=FakeLLM(), tmp_root=tmp_path, bizinfo=biz, store=store)
+    return TestClient(app), biz, store
+
+
+def test_list_default_excludes_finance(tmp_path):
+    c, _, _ = make(tmp_path)
+    body = c.get("/api/notices").json()
+    assert [n["공고ID"] for n in body["공고"]] == [PID]
+    assert body["전체"] == 2
+    assert body["공고"][0]["저장됨"] is False
+
+
+def test_list_cached_and_refresh(tmp_path):
+    c, biz, _ = make(tmp_path)
+    c.get("/api/notices")
+    c.get("/api/notices?q=AX")
+    assert biz.calls == 1
+    c.get("/api/notices?refresh=true")
+    assert biz.calls == 2
+
+
+def test_list_error_is_502_with_reason(tmp_path):
+    c, _, _ = make(tmp_path, error="API 거부: 존재하지 않는 인증키 입니다.")
+    r = c.get("/api/notices")
+    assert r.status_code == 502
+    assert "존재하지 않는 인증키" in r.json()["detail"]
+
+
+def test_fetch_saves_files_with_fresh_list(tmp_path):
+    c, biz, store = make(tmp_path)
+    c.get("/api/notices")
+    r = c.post(f"/api/notices/{PID}/fetch")
+    assert r.status_code == 200
+    assert r.json() == {"저장": ["공고문.hwpx"], "실패": []}
+    assert biz.calls == 2  # 내려받기 주소 만료 대비: 가져오기 때 새로 불러온다
+    assert c.get("/api/notices").json()["공고"][0]["저장됨"] is True
+
+
+def test_fetch_unknown_notice_404(tmp_path):
+    c, _, _ = make(tmp_path)
+    assert c.post("/api/notices/PBLN_999/fetch").status_code == 404
+
+
+def test_bad_id_400(tmp_path):
+    c, _, _ = make(tmp_path)
+    assert c.post("/api/notices/..%2Fetc/fetch").status_code in (400, 404)
+    assert c.post("/api/notices/abc/analyze").status_code == 400
+    assert c.get("/api/notices/abc").status_code == 400
+
+
+def test_analyze_before_fetch_400(tmp_path):
+    c, _, _ = make(tmp_path)
+    r = c.post(f"/api/notices/{PID}/analyze")
+    assert r.status_code == 400
+    assert "가져오기" in r.json()["detail"]
+
+
+def test_analyze_after_fetch_and_cached_result(tmp_path):
+    c, _, _ = make(tmp_path)
+    c.post(f"/api/notices/{PID}/fetch")
+    body = c.post(f"/api/notices/{PID}/analyze").json()
+    assert body["결과"][0]["채점표"]["유형"] == "A"
+    detail = c.get(f"/api/notices/{PID}").json()
+    assert detail["공고"]["공고명"] == "AX 기술개발"
+    assert detail["저장파일"] == ["공고문.hwpx"]
+    assert detail["결과"]["결과"][0]["채점표"]["유형"] == "A"
+
+
+def test_detail_unsaved(tmp_path):
+    c, _, _ = make(tmp_path)
+    c.get("/api/notices")
+    d = c.get(f"/api/notices/{PID}").json()
+    assert d["공고"]["공고ID"] == PID and d["저장파일"] == [] and d["결과"] is None

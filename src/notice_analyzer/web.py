@@ -1,20 +1,25 @@
-"""로컬 웹: 파일 업로드 → 채점표 분석 결과 JSON.
+"""로컬 웹: 기업마당 공고 목록 → 가져오기(자동 저장) → 채점표 분석. 직접 업로드 분석도 유지.
 
 실행: python -m uvicorn notice_analyzer.web:app --host 127.0.0.1 --port 8015
 """
 
 import tempfile
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 
+from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
 from .config import Settings
 from .llm import LLMClient, OpenAICompatClient
 from .pipeline import analyze_files
+from .store import NoticeStore, valid_id
 
 MAX_BYTES = 50 * 1024 * 1024
+LIST_TTL_SECONDS = 600
 _CHUNK = 1024 * 1024
+_INDEX = Path(__file__).with_name("static") / "index.html"
 
 
 def _copy_limited(src, dst: Path, limit: int, chunk: int = _CHUNK) -> int:
@@ -27,17 +32,39 @@ def _copy_limited(src, dst: Path, limit: int, chunk: int = _CHUNK) -> int:
                 raise OverflowError
             out.write(data)
     return written
-_INDEX = Path(__file__).with_name("static") / "index.html"
+
+
+class _MissingKey:
+    def fetch_all(self):
+        raise BizinfoError(".env 에 BIZINFO_API_KEY 가 없습니다")
 
 
 def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
-               max_bytes: int = MAX_BYTES) -> FastAPI:
+               max_bytes: int = MAX_BYTES, bizinfo=None, store: NoticeStore | None = None) -> FastAPI:
     settings = Settings.load()
     if client is None:
         client = OpenAICompatClient(settings.llm_base_url, settings.llm_model,
                                     settings.llm_api_key, settings.llm_timeout,
                                     reasoning_effort=settings.llm_reasoning_effort)
+    if bizinfo is None:
+        bizinfo = BizinfoClient(settings.bizinfo_api_key) if settings.bizinfo_api_key else _MissingKey()
+    if store is None:
+        store = NoticeStore(settings.data_dir)
     app = FastAPI(title="공고 분석")
+    cache: dict = {"at": 0.0, "items": []}
+
+    def load_notices(refresh: bool = False) -> list[Notice]:
+        if refresh or not cache["items"] or time.time() - cache["at"] > LIST_TTL_SECONDS:
+            try:
+                cache["items"] = bizinfo.fetch_all()
+            except BizinfoError as e:
+                raise HTTPException(502, str(e))
+            cache["at"] = time.time()
+        return cache["items"]
+
+    def check_id(notice_id: str) -> None:
+        if not valid_id(notice_id):
+            raise HTTPException(400, "잘못된 공고ID")
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
@@ -47,9 +74,47 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
     def health() -> dict:
         return {"llm": settings.llm_base_url, "model": settings.llm_model}
 
+    @app.get("/api/notices")
+    def notices(q: str = "", field: str = "", exclude_finance: bool = True, refresh: bool = False) -> dict:
+        items = load_notices(refresh)
+        saved = store.saved_ids()
+        shown = filter_notices(items, q=q, field=field, exclude_finance=exclude_finance)
+        return {"전체": len(items), "공고": [n.model_dump() | {"저장됨": n.공고ID in saved} for n in shown]}
+
+    @app.get("/api/notices/{notice_id}")
+    def notice_detail(notice_id: str) -> dict:
+        check_id(notice_id)
+        found = next((n.model_dump() for n in cache["items"] if n.공고ID == notice_id), None)
+        return {
+            "공고": found or store.meta(notice_id),
+            "저장파일": [p.name for p in store.files(notice_id)],
+            "결과": store.load_result(notice_id),
+        }
+
+    @app.post("/api/notices/{notice_id}/fetch")
+    def fetch(notice_id: str) -> dict:
+        check_id(notice_id)
+        # 내려받기 주소에 발급 시각이 든 토큰이 있어 오래된 목록의 주소는 막힐 수 있다. 늘 새로 불러온다.
+        target = next((n for n in load_notices(refresh=True) if n.공고ID == notice_id), None)
+        if target is None:
+            raise HTTPException(404, "목록에 없는 공고입니다(마감·삭제되었을 수 있음)")
+        res = store.save(target)
+        return {"저장": res.저장, "실패": [list(x) for x in res.실패]}
+
+    @app.post("/api/notices/{notice_id}/analyze")
+    def analyze_saved(notice_id: str) -> dict:
+        check_id(notice_id)
+        files = store.files(notice_id)
+        if not files:
+            raise HTTPException(400, "저장된 공고문이 없습니다. 먼저 [가져오기]를 눌러 주세요")
+        with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+            report = analyze_files(files, client, Path(tmp)).model_dump()
+        store.save_result(notice_id, report)
+        return report
+
     @app.post("/api/analyze")
     def analyze(files: list[UploadFile]) -> dict:
-        # 올린 파일은 요청이 끝나면 지운다. 서버에 공고문을 쌓아 두지 않는다.
+        # 직접 올린 파일은 요청이 끝나면 지운다.
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
             up = Path(tmp) / "upload"
             up.mkdir()
