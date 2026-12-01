@@ -8,6 +8,7 @@ from .detect import find_candidates
 from .extract import extract_text
 from .llm import LLMClient, analyze_candidate
 from .rubric import Rubric, validate_rubric
+from .tables import rule_rubrics
 from .unpack import unpack_uploads
 
 _ORDER = {"A": 0, "B": 1, "C": 2, "D": 3}
@@ -46,12 +47,38 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
     unpacked = unpack_uploads(paths, workdir, unpack_errors)
     statuses.extend(FileStatus(파일=name, 상태=reason) for name, reason in unpack_errors)
 
+    def add(rubric: Rubric) -> None:
+        key = _dedupe_key(rubric)
+        if key not in seen:
+            seen.add(key)
+            results.append(RubricResult(채점표=rubric, 경고=validate_rubric(rubric)))
+
+    # 1단계: 글자 추출 + 규칙(표 인식). 몇 초면 끝난다.
+    texts: list[tuple[Path, str]] = []
+    rule_hits: dict[Path, list[Rubric]] = {}
     for path in unpacked:
         ext = extract_text(path)
         if ext.status != "ok":
             statuses.append(FileStatus(파일=path.name, 상태=ext.status))
             continue
-        cands = find_candidates(path.name, ext.text)
+        texts.append((path, ext.text))
+        rule_hits[path] = rule_rubrics(path)
+
+    # 2단계: 규칙으로 채점표를 하나라도 찾았으면 LLM 을 부르지 않는다(공고당 수 분 → 수 초).
+    if any(rule_hits.values()):
+        for path, _ in texts:
+            found = rule_hits[path]
+            for r in found:
+                add(r)
+            state = "ok · 표 인식 " + ",".join(dict.fromkeys(r.유형 for r in found)) if found \
+                else "ok · LLM 생략(표 인식 결과 있음)"
+            statuses.append(FileStatus(파일=path.name, 상태=state))
+        results.sort(key=lambda r: _ORDER[r.채점표.유형])
+        return AnalysisReport(파일들=statuses, 결과=results)
+
+    # 3단계: 규칙으로 못 찾았을 때만 LLM.
+    for path, text in texts:
+        cands = find_candidates(path.name, text)
         if not cands:
             statuses.append(FileStatus(파일=path.name, 상태="ok · 후보 없음"))
             continue
@@ -61,13 +88,8 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
             rubric = analyze_candidate(client, cand)
             if rubric.유형 not in kinds:
                 kinds.append(rubric.유형)
-            if rubric.유형 not in _ORDER:
-                continue  # E·판정실패는 파일 상태에만 남긴다
-            key = _dedupe_key(rubric)
-            if key in seen:
-                continue
-            seen.add(key)
-            results.append(RubricResult(채점표=rubric, 경고=validate_rubric(rubric)))
+            if rubric.유형 in _ORDER:  # E·판정실패는 파일 상태에만 남긴다
+                add(rubric)
         statuses.append(FileStatus(파일=path.name, 상태="ok · 판정 " + ",".join(kinds), 후보수=len(cands)))
 
     results.sort(key=lambda r: _ORDER[r.채점표.유형])  # 안정 정렬: 같은 유형은 업로드 순서 유지

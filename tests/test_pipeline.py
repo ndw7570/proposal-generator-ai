@@ -129,3 +129,41 @@ def _mark_first_entry_encrypted(path):
     c = data.find(b"PK")
     data[c + 8] |= 0x1
     path.write_bytes(bytes(data))
+
+
+def _hwpx_table(path, rows):
+    ns = 'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"'
+    trs = ""
+    for r, row in enumerate(rows):
+        tcs = "".join(f'<hp:tc><hp:subList><hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hp:subList>'
+                      f'<hp:cellAddr colAddr="{c}" rowAddr="{r}"/></hp:tc>' for c, t in enumerate(row))
+        trs += f"<hp:tr>{tcs}</hp:tr>"
+    xml = f'<hs:sec {ns}><hp:p><hp:run><hp:t>평가항목 배점</hp:t></hp:run></hp:p><hp:p><hp:run><hp:tbl>{trs}</hp:tbl></hp:run></hp:p></hs:sec>'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Contents/section0.xml", xml)
+    return path
+
+
+RULE_ROWS = [["평가항목", "배점"], ["기술성", "60"], ["사업성", "40"], ["합계", "100"]]
+
+
+def test_rule_table_skips_llm(tmp_path):
+    f = _hwpx_table(tmp_path / "t.hwpx", RULE_ROWS)
+    client = ByFileClient({}, _answer("A"))
+    rep = analyze_files([f], client, tmp_path / "w")
+    assert client.calls == 0
+    assert rep.파일들[0].상태 == "ok · 표 인식 A"
+    r = rep.결과[0].채점표
+    assert [(i.대항목, i.배점) for i in r.항목] == [("기술성", 60), ("사업성", 40)]
+    assert r.출처.근거.startswith("표 인식(규칙)")
+
+
+def test_rule_result_in_one_file_skips_llm_for_others(tmp_path):
+    t = _hwpx_table(tmp_path / "t.hwpx", RULE_ROWS)
+    p = _hwpx(tmp_path / "p.hwpx", TABLE)  # 키워드는 있지만 표가 아님
+    client = ByFileClient({}, _answer("D"))
+    rep = analyze_files([t, p], client, tmp_path / "w")
+    assert client.calls == 0
+    status = {f.파일: f.상태 for f in rep.파일들}
+    assert status["p.hwpx"] == "ok · LLM 생략(표 인식 결과 있음)"
+    assert len(rep.결과) == 1
