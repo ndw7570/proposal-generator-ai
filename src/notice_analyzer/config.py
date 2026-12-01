@@ -4,7 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_ENV = Path(__file__).resolve().parents[2] / ".env"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_ENV = REPO_ROOT / ".env"
 
 
 def _read_env(path: Path) -> dict[str, str]:
@@ -26,6 +27,8 @@ class Settings:
     llm_api_key: str | None
     llm_timeout: float
     llm_reasoning_effort: str | None = None
+    bizinfo_api_key: str = ""
+    data_dir: Path = REPO_ROOT / "data"
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
@@ -40,4 +43,6 @@ class Settings:
             llm_api_key=get("LLM_API_KEY") or None,
             llm_timeout=float(get("LLM_TIMEOUT", "120")),
             llm_reasoning_effort=get("LLM_REASONING_EFFORT") or None,
+            bizinfo_api_key=get("BIZINFO_API_KEY"),
+            data_dir=Path(get("DATA_DIR") or REPO_ROOT / "data"),
         )
