@@ -1,0 +1,31 @@
+[project]
+name = "notice-analyzer"
+version = "0.1.0"
+description = "공고문에서 채점 기준(평가항목·배점)을 추출하는 로컬 도구"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi",
+  "uvicorn",
+  "python-multipart",
+  "pymupdf",
+  "olefile",
+  "httpx",
+  "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+notice_analyzer = ["static/*.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
