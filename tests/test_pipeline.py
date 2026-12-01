@@ -1,0 +1,101 @@
+import json
+import zipfile
+from pathlib import Path
+
+from notice_analyzer.pipeline import analyze_files
+
+TABLE = "붙임 2 평가지표 평가항목 배점 구축 필요성 30 지원 적정성 70 총점 100"
+
+
+def _hwpx(path: Path, text: str) -> Path:
+    body = "".join(f"<hp:p><hp:t>{line}</hp:t></hp:p>" for line in text.splitlines())
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Contents/section0.xml", f"<hs:sec>{body}</hs:sec>")
+    return path
+
+
+def _answer(kind: str, items=(("구축 필요성", 30), ("지원 적정성", 70))) -> str:
+    return json.dumps({
+        "유형": kind, "총점": 100,
+        "항목": [{"대항목": n, "배점": p} for n, p in items] if kind in "AB" else [],
+    }, ensure_ascii=False)
+
+
+class ByFileClient:
+    """프롬프트의 '파일: 이름' 을 보고 미리 정한 답을 준다."""
+
+    def __init__(self, answers: dict[str, str], default: str = ""):
+        self.answers, self.default, self.calls = answers, default, 0
+
+    def complete(self, system: str, user: str) -> str:
+        self.calls += 1
+        first = user.splitlines()[0]
+        for name, ans in self.answers.items():
+            if name in first:
+                return ans
+        return self.default
+
+
+def test_one_bad_file_does_not_stop_others(tmp_path):
+    bad = tmp_path / "broken.pdf"
+    bad.write_bytes(b"not a pdf")
+    good = _hwpx(tmp_path / "good.hwpx", TABLE)
+    rep = analyze_files([bad, good], ByFileClient({}, _answer("A")), tmp_path / "w")
+    status = {f.파일: f.상태 for f in rep.파일들}
+    assert status["broken.pdf"].startswith("오류:")
+    assert status["good.hwpx"] == "ok · 판정 A"
+    assert len(rep.결과) == 1
+    assert rep.결과[0].채점표.출처.파일 == "good.hwpx"
+    assert rep.결과[0].경고 == []
+
+
+def test_duplicate_table_hwp_and_pdf_merged(tmp_path):
+    a = _hwpx(tmp_path / "공고.hwpx", TABLE)
+    b = _hwpx(tmp_path / "공고_사본.hwpx", TABLE)
+    rep = analyze_files([a, b], ByFileClient({}, _answer("A")), tmp_path / "w")
+    assert len(rep.결과) == 1
+
+
+def test_no_candidates_skips_llm(tmp_path):
+    f = _hwpx(tmp_path / "plain.hwpx", "선착순 모집합니다\n문의는 전화로")
+    client = ByFileClient({}, _answer("A"))
+    rep = analyze_files([f], client, tmp_path / "w")
+    assert client.calls == 0
+    assert rep.파일들[0].상태 == "ok · 후보 없음"
+    assert rep.파일들[0].후보수 == 0
+    assert rep.결과 == []
+
+
+def test_order_a_before_c(tmp_path):
+    c = _hwpx(tmp_path / "loan.hwpx", TABLE)
+    a = _hwpx(tmp_path / "plan.hwpx", TABLE)
+    client = ByFileClient({"loan.hwpx": _answer("C"), "plan.hwpx": _answer("A")})
+    rep = analyze_files([c, a], client, tmp_path / "w")
+    assert [r.채점표.유형 for r in rep.결과] == ["A", "C"]
+
+
+def test_e_and_failed_excluded_from_results(tmp_path):
+    e = _hwpx(tmp_path / "e.hwpx", TABLE)
+    x = _hwpx(tmp_path / "x.hwpx", TABLE)
+    client = ByFileClient({"e.hwpx": _answer("E"), "x.hwpx": "모르겠어요"})
+    rep = analyze_files([e, x], client, tmp_path / "w")
+    assert rep.결과 == []
+    status = {f.파일: f.상태 for f in rep.파일들}
+    assert status == {"e.hwpx": "ok · 판정 E", "x.hwpx": "ok · 판정 판정실패"}
+
+
+def test_zip_contents_analyzed(tmp_path):
+    inner = _hwpx(tmp_path / "inner.hwpx", TABLE)
+    z = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.write(inner, "평가표.hwpx")
+    rep = analyze_files([z], ByFileClient({}, _answer("B")), tmp_path / "w")
+    assert [f.파일 for f in rep.파일들] == ["평가표.hwpx"]
+    assert rep.결과[0].채점표.유형 == "B"
+
+
+def test_warning_attached(tmp_path):
+    f = _hwpx(tmp_path / "w.hwpx", TABLE)
+    bad_sum = _answer("A", (("가", 30), ("나", 60)))
+    rep = analyze_files([f], ByFileClient({}, bad_sum), tmp_path / "w")
+    assert rep.결과[0].경고 == ["대항목 합 90 ≠ 총점 100"]

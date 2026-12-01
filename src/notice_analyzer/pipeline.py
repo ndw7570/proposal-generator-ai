@@ -1,0 +1,67 @@
+"""업로드 파일 묶음 → 파일별 상태 + 채점표 목록."""
+
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from .detect import find_candidates
+from .extract import extract_text
+from .llm import LLMClient, analyze_candidate
+from .rubric import Rubric, validate_rubric
+from .unpack import unpack_uploads
+
+_ORDER = {"A": 0, "B": 1, "C": 2, "D": 3}
+
+
+class FileStatus(BaseModel):
+    파일: str
+    상태: str
+    후보수: int = 0
+
+
+class RubricResult(BaseModel):
+    채점표: Rubric
+    경고: list[str] = []
+
+
+class AnalysisReport(BaseModel):
+    파일들: list[FileStatus]
+    결과: list[RubricResult]
+
+
+def _dedupe_key(r: Rubric) -> tuple:
+    # 같은 평가표가 hwp·pdf 로 함께 첨부되는 일이 흔하다. 항목 이름과 배점이 같으면 같은 표로 본다.
+    return r.유형, tuple((it.대항목.replace(" ", ""), it.배점) for it in r.항목)
+
+
+def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> AnalysisReport:
+    statuses: list[FileStatus] = []
+    results: list[RubricResult] = []
+    seen: set[tuple] = set()
+
+    for path in unpack_uploads(paths, workdir):
+        ext = extract_text(path)
+        if ext.status != "ok":
+            statuses.append(FileStatus(파일=path.name, 상태=ext.status))
+            continue
+        cands = find_candidates(path.name, ext.text)
+        if not cands:
+            statuses.append(FileStatus(파일=path.name, 상태="ok · 후보 없음"))
+            continue
+
+        kinds = []
+        for cand in cands:
+            rubric = analyze_candidate(client, cand)
+            if rubric.유형 not in kinds:
+                kinds.append(rubric.유형)
+            if rubric.유형 not in _ORDER:
+                continue  # E·판정실패는 파일 상태에만 남긴다
+            key = _dedupe_key(rubric)
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append(RubricResult(채점표=rubric, 경고=validate_rubric(rubric)))
+        statuses.append(FileStatus(파일=path.name, 상태="ok · 판정 " + ",".join(kinds), 후보수=len(cands)))
+
+    results.sort(key=lambda r: _ORDER[r.채점표.유형])  # 안정 정렬: 같은 유형은 업로드 순서 유지
+    return AnalysisReport(파일들=statuses, 결과=results)
