@@ -30,18 +30,14 @@ def find_candidates(file: str, text: str) -> list[Candidate]:
     spans: list[list[int]] = []
     for m in _PATTERN.finditer(text):
         a, b = max(0, m.start() - _BEFORE), min(len(text), m.start() + _AFTER)
-        if spans and a <= spans[-1][1]:
+        # 합쳐도 창 크기를 넘지 않을 때만 합친다. 넘으면 이 키워드에서 새 구간을 연다.
+        # (예전엔 합친 뒤 고정 크기로 나눠, 표 머리 뒤 키워드 없는 표 본문 조각이 버려졌다 - 인천 MWC 공고 실측)
+        if spans and a <= spans[-1][1] and b - spans[-1][0] <= WINDOW_CHARS:
             spans[-1][1] = max(spans[-1][1], b)
         else:
             spans.append([a, b])
 
-    cands = []
-    for a, b in spans:
-        # 합쳐진 구간이 길면 창 크기로 나눠 각각 후보로 둔다(표가 뒤쪽에 있어도 버려지지 않게).
-        for s in range(a, b, WINDOW_CHARS):
-            chunk = text[s:min(b, s + WINDOW_CHARS)]
-            if _PATTERN.search(chunk):
-                cands.append(Candidate(file, s, chunk, _score(chunk)))
+    cands = [Candidate(file, a, text[a:b], _score(text[a:b])) for a, b in spans]
 
     # 동점이면 뒤쪽 우선: 평가표는 대개 문서 끝 "붙임" 에 있다.
     cands.sort(key=lambda c: (c.score, c.start), reverse=True)

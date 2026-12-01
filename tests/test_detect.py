@@ -50,3 +50,13 @@ def test_sorted_by_score_desc():
     cands = find_candidates("f.pdf", weak + strong + "나" * 3000)
     assert [c.score for c in cands] == sorted((c.score for c in cands), reverse=True)
     assert "평가지표" in cands[0].text
+
+
+def test_table_after_early_mention_not_cut():
+    # 실측(인천 MWC 공고): 앞쪽 "평가기준 6p참조" 와 뒤쪽 표 머리가 한 구간으로 합쳐진 뒤 3500자로 나뉘면서
+    # 키워드 없는 표 본문 조각이 버려졌다. 표 머리 뒤 본문 끝까지 한 후보에 들어가야 한다.
+    early = "가" * 1200 + "(평가기준 6p참조)" + "나" * 2900
+    table = "평가기준 및 기타사항 구분 평가항목 평가기준 배점 정량(20) 글로벌 진출 역량 5 5 5 인천소재 5 " + "다" * 1400
+    tail = " 기 술 성 15 사 업 성 15 글로벌 역량 20 참여 적정성 30 합 계 100"
+    cands = find_candidates("mwc.pdf", early + table + tail + "라" * 500)
+    assert any("평가항목" in c.text and "참여 적정성 30" in c.text for c in cands)
