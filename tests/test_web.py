@@ -1,0 +1,70 @@
+import io
+import json
+import zipfile
+
+from fastapi.testclient import TestClient
+
+from notice_analyzer.web import create_app
+
+TABLE = "평가항목 배점 구축 필요성 30 지원 적정성 70 총점 100"
+ANSWER = json.dumps({"유형": "A", "총점": 100,
+                     "항목": [{"대항목": "구축 필요성", "배점": 30}, {"대항목": "지원 적정성", "배점": 70}]},
+                    ensure_ascii=False)
+
+
+class FakeClient:
+    def complete(self, system, user):
+        return ANSWER
+
+
+def _hwpx_bytes(text: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Contents/section0.xml", f"<hs:sec><hp:p><hp:t>{text}</hp:t></hp:p></hs:sec>")
+    return buf.getvalue()
+
+
+def _client(tmp_path, **kw):
+    return TestClient(create_app(client=FakeClient(), tmp_root=tmp_path, **kw))
+
+
+def test_index_served(tmp_path):
+    r = _client(tmp_path).get("/")
+    assert r.status_code == 200
+    assert "공고 분석" in r.text
+
+
+def test_analyze_endpoint(tmp_path):
+    files = [("files", ("공고문.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
+    r = _client(tmp_path).post("/api/analyze", files=files)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["결과"][0]["채점표"]["유형"] == "A"
+    assert body["파일들"][0]["파일"] == "공고문.hwpx"
+
+
+def test_upload_saved_under_temp_and_cleaned(tmp_path):
+    files = [("files", ("a.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
+    _client(tmp_path).post("/api/analyze", files=files)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_path_in_filename_stripped(tmp_path):
+    files = [("files", ("../../evil.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
+    r = _client(tmp_path).post("/api/analyze", files=files)
+    assert r.json()["파일들"][0]["파일"] == "evil.hwpx"
+    assert not (tmp_path.parent / "evil.hwpx").exists()
+
+
+def test_rejects_over_limit(tmp_path):
+    files = [("files", ("big.pdf", b"0" * 2048, "application/pdf"))]
+    r = _client(tmp_path, max_bytes=1024).post("/api/analyze", files=files)
+    assert r.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_health_reports_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "http://llm.test/v1")
+    monkeypatch.setenv("LLM_MODEL", "m1")
+    r = TestClient(create_app(tmp_root=tmp_path)).get("/api/health")
+    assert r.json() == {"llm": "http://llm.test/v1", "model": "m1"}
