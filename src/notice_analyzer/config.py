@@ -25,6 +25,7 @@ class Settings:
     llm_model: str
     llm_api_key: str | None
     llm_timeout: float
+    llm_reasoning_effort: str | None = None
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
@@ -38,4 +39,5 @@ class Settings:
             llm_model=get("LLM_MODEL"),
             llm_api_key=get("LLM_API_KEY") or None,
             llm_timeout=float(get("LLM_TIMEOUT", "120")),
+            llm_reasoning_effort=get("LLM_REASONING_EFFORT") or None,
         )

@@ -2,30 +2,44 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 
 RubricType = Literal["A", "B", "C", "D", "E", "판정실패"]
 DEFAULT_TOTAL = 100
 
 
-class Detail(BaseModel):
+class _LLMModel(BaseModel):
+    """로컬 LLM 은 빈 칸을 null 로 준다. 기본값이 있는 칸의 null 은 기본값으로 바꿔 통째 거부를 막는다."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_nulls(cls, data):
+        if isinstance(data, dict):
+            fields = cls.model_fields
+            return {k: v for k, v in data.items()
+                    if not (v is None and k in fields and fields[k].default is not None
+                            and not fields[k].is_required())}
+        return data
+
+
+class Detail(_LLMModel):
     내용: str
     배점: float | None = None
 
 
-class Item(BaseModel):
+class Item(_LLMModel):
     대항목: str
     배점: float | None = None
     방식: str = ""
     세부: list[Detail] = []
 
 
-class Source(BaseModel):
+class Source(_LLMModel):
     파일: str
     근거: str = ""
 
 
-class Rubric(BaseModel):
+class Rubric(_LLMModel):
     유형: RubricType
     평가단계: str = ""
     총점: float | None = None
@@ -35,6 +49,15 @@ class Rubric(BaseModel):
     가점: list[str] = []
     감점: list[str] = []
     출처: Source
+
+    @field_validator("정량기준", "가점", "감점", mode="before")
+    @classmethod
+    def _flatten(cls, v):
+        # 모델이 문자열 대신 {"항목":…, "기준":…} 객체를 주기도 한다(실측). 정보는 살려 한 줄로 편다.
+        if not isinstance(v, list):
+            return v
+        return [" / ".join(f"{k}: {x}" for k, x in it.items()) if isinstance(it, dict) else
+                ("" if it is None else str(it)) for it in v]
 
 
 def _n(x: float) -> str:

@@ -102,3 +102,42 @@ def test_settings_env_overrides_dotenv(tmp_path, monkeypatch):
     assert s.llm_model == "from-env"
     assert s.llm_timeout == 30.0
     assert s.llm_api_key is None
+
+
+class RaisingClient:
+    def complete(self, system, user):
+        raise httpx.ReadTimeout("timed out")
+
+
+def test_llm_call_error_marks_failed_not_raise():
+    r = analyze_candidate(RaisingClient(), CAND)
+    assert r.유형 == "판정실패"
+    assert r.출처.근거 == "LLM 호출 실패: ReadTimeout"
+
+
+def _capture_body(**kw):
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
+
+    OpenAICompatClient("http://l/v1", "m", transport=httpx.MockTransport(handler), **kw).complete("s", "u")
+    return seen["body"]
+
+
+def test_reasoning_effort_sent_when_set():
+    assert _capture_body(reasoning_effort="none")["reasoning_effort"] == "none"
+
+
+def test_reasoning_effort_omitted_by_default():
+    assert "reasoning_effort" not in _capture_body()
+
+
+def test_settings_reasoning_effort(tmp_path, monkeypatch):
+    for k in ("LLM_BASE_URL", "LLM_MODEL", "LLM_REASONING_EFFORT"):
+        monkeypatch.delenv(k, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("LLM_REASONING_EFFORT=none\n", encoding="utf-8")
+    assert Settings.load(env).llm_reasoning_effort == "none"
+    assert Settings.load(tmp_path / "없음.env").llm_reasoning_effort is None

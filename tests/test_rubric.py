@@ -48,3 +48,22 @@ def test_korean_keys_roundtrip():
     dumped = Rubric.model_validate(SPEC_EXAMPLE).model_dump()
     assert set(SPEC_EXAMPLE) <= set(dumped)
     assert dumped["항목"][0]["세부"][0]["배점"] == 15
+
+
+def test_nulls_from_llm_accepted():
+    # 실측: 로컬 LLM 은 빈 칸을 null 로 준다("척도": null). 통째로 판정실패가 되면 안 된다.
+    data = dict(SPEC_EXAMPLE, 척도=None, 평가단계=None, 정량기준=None, 가점=None, 감점=None)
+    data["항목"] = [{"대항목": "가", "배점": 100, "방식": None, "세부": None}]
+    r = Rubric.model_validate(data)
+    assert r.척도 == "" and r.평가단계 == "" and r.가점 == []
+    assert r.항목[0].방식 == "" and r.항목[0].세부 == []
+
+
+def test_object_items_in_lists_flattened():
+    # 실측: 정량기준·가점을 {"항목":…, "기준":…} 객체로 준다. 정보를 버리지 않고 한 줄 글로 편다.
+    data = dict(SPEC_EXAMPLE,
+                정량기준=[{"항목": "매출액 증가율", "기준": "5점: 12%이상"}],
+                가점=[{"항목": "스마트공장 확인", "배점": 2}, "청년 고용 1점"])
+    r = Rubric.model_validate(data)
+    assert r.정량기준 == ["항목: 매출액 증가율 / 기준: 5점: 12%이상"]
+    assert r.가점 == ["항목: 스마트공장 확인 / 배점: 2", "청년 고용 1점"]

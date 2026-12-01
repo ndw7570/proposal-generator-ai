@@ -22,7 +22,8 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
     settings = Settings.load()
     if client is None:
         client = OpenAICompatClient(settings.llm_base_url, settings.llm_model,
-                                    settings.llm_api_key, settings.llm_timeout)
+                                    settings.llm_api_key, settings.llm_timeout,
+                                    reasoning_effort=settings.llm_reasoning_effort)
     app = FastAPI(title="공고 분석")
 
     @app.get("/", response_class=HTMLResponse)

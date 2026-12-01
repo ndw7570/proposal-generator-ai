@@ -41,9 +41,11 @@ class LLMClient(Protocol):
 
 class OpenAICompatClient:
     def __init__(self, base_url: str, model: str, api_key: str | None = None,
-                 timeout: float = 120, transport: httpx.BaseTransport | None = None):
+                 timeout: float = 120, transport: httpx.BaseTransport | None = None,
+                 reasoning_effort: str | None = None):
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
+        self.reasoning_effort = reasoning_effort
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.Client(timeout=timeout, headers=headers, transport=transport)
 
@@ -54,6 +56,9 @@ class OpenAICompatClient:
             "temperature": 0,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
+        if self.reasoning_effort:
+            # 사고형 모델(qwen3, gpt-oss 등)은 생각 토큰 때문에 수 분씩 걸린다. "none" 이면 바로 답한다(실측).
+            body["reasoning_effort"] = self.reasoning_effort
         r = self._http.post(self.url, json=body)
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
@@ -86,7 +91,11 @@ def parse_json_reply(reply: str) -> dict:
 
 
 def analyze_candidate(client: LLMClient, cand: Candidate) -> Rubric:
-    reply = client.complete(SYSTEM_PROMPT, f"파일: {cand.file}\n\n{cand.text}")
+    try:
+        reply = client.complete(SYSTEM_PROMPT, f"파일: {cand.file}\n\n{cand.text}")
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+        # 시간 초과·서버 오류도 이 구간만 실패로 남기고 다른 파일 분석은 계속한다.
+        return Rubric(유형="판정실패", 출처=Source(파일=cand.file, 근거=f"LLM 호출 실패: {type(e).__name__}"))
     try:
         data = parse_json_reply(reply)
         source = data.get("출처") if isinstance(data.get("출처"), dict) else {}
