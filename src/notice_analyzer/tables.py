@@ -1,7 +1,7 @@
 """규칙 기반 채점표 추출: 문서의 표를 칸 단위로 읽어 "배점" 열이 있는 표를 채점표로 만든다.
 
 LLM 보다 수백 배 빠르고 원문 숫자를 그대로 쓴다. 배점 합이 맞지 않거나 표를 못 찾으면 None/[] 를
-돌려주고, 그때만 LLM 으로 넘긴다(pipeline). hwp(바이너리)는 표 구조를 읽지 못해 대상이 아니다.
+돌려주고, 그때만 LLM 으로 넘긴다(pipeline). hwp(바이너리)는 kordoc 엔진이 설정돼 있을 때만 표를 읽는다.
 """
 
 import re
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import extract
+from . import extract, kordoc_bridge
 from .rubric import Detail, Item, Rubric, Source, validate_rubric
 
 _HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
@@ -19,7 +19,11 @@ _ITEM_HEADERS = ("평가항목", "심사항목", "평가지표", "평가요소",
 _DETAIL_HEADERS = ("평가기준", "세부", "내용", "지표", "평가요소", "심사기준")
 _TOTAL_WORDS = {"합계", "계", "총계", "총점", "합"}
 _NUM = re.compile(r"\d+(?:\.\d+)?")
-_SUBTOTAL = re.compile(r"^(.*?)\s*\(\s*(\d+(?:\.\d+)?)\s*점?\s*\)\s*$", re.S)
+# 배점 칸은 숫자(와 "점")만 인정한다. "12%이상" 같은 구간 기준표를 채점표로 오인하지 않게.
+_POINTS = re.compile(r"^\s*\(?\s*(\d+(?:\.\d+)?)\s*점?\s*\)?\s*$")  # "15", "15점", "(5)"
+_SKIP_WORDS = {"소계"}
+# "기술성 (30)", 줄바꿈된 "기술성 / (30점)", "도입기업 역량 (20점, 정량평가)" 모두 소계로 읽는다.
+_SUBTOTAL = re.compile(r"^(.*?)\s*\(\s*(\d+(?:\.\d+)?)\s*점?\s*(?:[,·][^)]*)?\)\s*$", re.S)
 
 Rows = list[list[str]]
 
@@ -60,8 +64,13 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
     if item_col is None:
         item_col, group_col = (group_col, None) if group_col is not None else (0, None)
     detail_col = _find_col(header, _DETAIL_HEADERS, {pts_col, item_col} | ({group_col} - {None}))
+    if detail_col is None:
+        # 머리 칸이 병합돼("평가 항목" 이 두 칸 차지) 세부 열 머리가 빈칸인 표: 항목과 배점 사이 빈 머리 열을 세부로 본다.
+        detail_col = next((i for i in range(item_col + 1, pts_col) if not _norm(header[i])), None)
 
     items: dict[str, dict] = {}
+    bonus: list[str] = []
+    penalty: list[str] = []
     total = None
     cur_item, cur_group = None, ""
     for row in rows[h + 1:]:
@@ -71,13 +80,27 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
             continue
         if _norm(cell(group_col)):
             cur_group = _norm(_SUBTOTAL.sub(r"\1", cell(group_col)))
+        if _norm(cell(item_col)) in _SKIP_WORDS:
+            continue
         if _norm(cell(item_col)):
             raw = cell(item_col)
+            pm = _POINTS.match(cell(pts_col))
+            sm = _SUBTOTAL.match(raw.strip())
+            label = _clean_name(sm.group(1) if sm else raw)
+            if "가점" in _norm(raw) or "감점" in _norm(raw):
+                # 가점·감점은 100점 안의 평가항목이 아니다. 따로 모은다.
+                text = f"{label}: 최대 {float(pm.group(1)):g}점" if pm else label
+                (bonus if "가점" in _norm(raw) else penalty).append(text)
+                cur_item = None
+                continue
             m = _SUBTOTAL.match(raw.strip())
             cur_item = _clean_name(m.group(1) if m else raw)
+            # "(20점, 정량평가)" 처럼 항목 이름에 평가 방식이 붙은 경우도 구분으로 쓴다.
+            group = cur_group + ("정량" if "정량" in raw else "정성" if "정성" in raw else "")
             items.setdefault(cur_item, {"subtotal": float(m.group(2)) if m else None,
-                                        "details": [], "group": cur_group})
-        pts = _num(cell(pts_col))
+                                        "details": [], "group": group})
+        pm = _POINTS.match(cell(pts_col))
+        pts = float(pm.group(1)) if pm else None
         if cur_item is None or pts is None:
             continue
         items[cur_item]["details"].append((re.sub(r"\s+", " ", cell(detail_col)).strip(), pts))
@@ -93,8 +116,12 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
                           방식=method, 세부=details))
     if len(built) < 2:
         return None
-    rubric = Rubric(유형="A", 총점=total if total is not None else sum(i.배점 for i in built),
-                    항목=built, 출처=Source(파일=file, 근거=f"표 인식(규칙) · {where}"))
+    item_sum = sum(i.배점 for i in built)
+    # 합계 줄이 있으면 그것과, 없으면 100점과 맞아야 채점표로 인정한다(구간표·옵션표 오인 방지).
+    if item_sum != (total if total is not None else 100):
+        return None
+    rubric = Rubric(유형="A", 총점=item_sum, 항목=built, 가점=bonus, 감점=penalty,
+                    출처=Source(파일=file, 근거=f"표 인식(규칙) · {where}"))
     # 합이 안 맞으면 규칙이 표를 잘못 읽었을 수 있다. 확정하지 않고 LLM 에 넘긴다.
     return rubric if not validate_rubric(rubric) else None
 
@@ -158,6 +185,8 @@ def extract_tables(path: Path) -> list[tuple[str, Rows]]:
             return _pdf_tables(path)
         if ext == ".hwpx":
             return _hwpx_tables(path)
+        if ext == ".hwp":
+            return kordoc_bridge.hwp_tables(path) or []
     except Exception:  # 표 인식 실패는 치명적이지 않다: LLM 경로가 남아 있다
         return []
     return []

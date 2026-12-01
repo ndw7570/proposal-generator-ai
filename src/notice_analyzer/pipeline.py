@@ -1,5 +1,6 @@
 """업로드 파일 묶음 → 파일별 상태 + 채점표 목록."""
 
+import re
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -12,6 +13,8 @@ from .tables import rule_rubrics
 from .unpack import unpack_uploads
 
 _ORDER = {"A": 0, "B": 1, "C": 2, "D": 3}
+# 표 모양만으로는 사업계획서 평가표와 융자 신용평가표를 가를 수 없어 문서 내용으로 C 를 붙인다.
+_LOAN = re.compile(r"융자|이차보전|이자보전|신용평가")
 
 
 class FileStatus(BaseModel):
@@ -62,7 +65,10 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
             statuses.append(FileStatus(파일=path.name, 상태=ext.status))
             continue
         texts.append((path, ext.text))
-        rule_hits[path] = rule_rubrics(path)
+        found = rule_rubrics(path)
+        if _LOAN.search(ext.text):
+            found = [r.model_copy(update={"유형": "C"}) for r in found]
+        rule_hits[path] = found
 
     # 2단계: 규칙으로 채점표를 하나라도 찾았으면 LLM 을 부르지 않는다(공고당 수 분 → 수 초).
     if any(rule_hits.values()):

@@ -167,3 +167,12 @@ def test_rule_result_in_one_file_skips_llm_for_others(tmp_path):
     status = {f.파일: f.상태 for f in rep.파일들}
     assert status["p.hwpx"] == "ok · LLM 생략(표 인식 결과 있음)"
     assert len(rep.결과) == 1
+
+
+def test_rule_table_in_loan_notice_is_type_c(tmp_path):
+    f = _hwpx_table(tmp_path / "loan.hwpx", RULE_ROWS)
+    import zipfile as _z
+    with _z.ZipFile(f, "a") as z:
+        z.writestr("Contents/section1.xml", '<hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="x"><hp:p><hp:run><hp:t>중소기업 육성자금 융자 이차보전 지원계획</hp:t></hp:run></hp:p></hs:sec>')
+    rep = analyze_files([f], ByFileClient({}, _answer("A")), tmp_path / "w")
+    assert rep.결과[0].채점표.유형 == "C"

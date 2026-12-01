@@ -15,7 +15,8 @@ P015 사업계획서 작성 Agent 의 코드 저장소. 지금은 **공고 분�
 
 1. zip 을 풀고(한글 파일명 CP949 대응) 글자를 뽑는다.
 2. **표 인식(규칙) 먼저**: pdf(PyMuPDF `find_tables`)·hwpx(XML 표)에서 "배점" 열이 있는 표를 칸 단위로 읽는다.
-   배점 합이 맞으면 확정하고 LLM 은 부르지 않는다(공고당 수 초~30초). hwp 는 표 구조를 못 읽어 대상 아님.
+   배점 합이 맞으면 확정하고 LLM 은 부르지 않는다(공고당 수 초~30초).
+   **hwp 는 kordoc 엔진**(외부, MIT, `../kordoc-main`)으로 표·글자를 읽는다. `.env` 의 `KORDOC_CLI` 가 없으면 자체 파서(표 없음).
 3. 규칙으로 못 찾았을 때만: 평가항목·배점 등 키워드 주변(최대 4구간, 구간당 3500자)을 잘라
    **로컬 LLM**(OpenAI 호환 API)이 유형을 판정하고 채점표를 JSON 으로 만든다(공고당 1~4분).
    A 사업계획서 평가표 / B 정량 배점표 / C 융자 신용평가표 / D 언급만 / E 없음
@@ -40,6 +41,7 @@ copy .env.example .env      # 값 채우기
 | `LLM_REASONING_EFFORT` | 사고형 모델 생각 단계 끄기(`none`) | `none` |
 | `BIZINFO_API_KEY` | 기업마당 지원사업정보 API 인증키 | |
 | `DATA_DIR` | 가져온 공고 저장 위치(git 제외) | 비우면 `./data` |
+| `KORDOC_CLI` | kordoc 엔진 `dist/cli.js` 경로(hwp 표 인식) | `../kordoc-main/kordoc-main/dist/cli.js` |
 
 ## 실행
 
@@ -63,3 +65,16 @@ http://127.0.0.1:8015 에서 파일을 끌어다 놓고 "분석". 결과는 "JSO
 - 이미지로만 된 pdf, 배포용(암호화) hwp 는 글자를 못 뽑는다(상태에 사유 표시). OCR 없음.
 - 표 구조를 살리지 않고 글자만 뽑으므로 항목-배점 짝은 LLM 판단에 기댄다. 경고가 뜨면 원문과 대조할 것.
 - 같은 표가 hwp·pdf 로 둘 다 오면 하나로 합친다(대항목 이름·배점이 같을 때).
+
+## kordoc 엔진 준비 (hwp 표 인식)
+
+```
+cd ../kordoc-main/kordoc-main
+npm ci --omit=optional --ignore-scripts      # 설치 스크립트 실행 안 함
+npm i --no-save --ignore-scripts @rollup/rollup-win32-x64-msvc@<rollup 버전>   # 빌드용 네이티브 바이너리
+npm run build                                 # dist/cli.js
+cd ../../proposal-generator-ai
+.venv/Scripts/python -m pip install -e ../kordoc-main/kordoc-main/sdk/python
+```
+
+오프라인 모드(`KORDOC_OFFLINE=1`)로 띄운다. 신규 외부 도구이므로 사내 보안 검토 대상이다.

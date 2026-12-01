@@ -29,6 +29,7 @@ class Settings:
     llm_reasoning_effort: str | None = None
     bizinfo_api_key: str = ""
     data_dir: Path = REPO_ROOT / "data"
+    kordoc_cli: str = ""
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
@@ -45,4 +46,5 @@ class Settings:
             llm_reasoning_effort=get("LLM_REASONING_EFFORT") or None,
             bizinfo_api_key=get("BIZINFO_API_KEY"),
             data_dir=Path(get("DATA_DIR") or REPO_ROOT / "data"),
+            kordoc_cli=get("KORDOC_CLI"),
         )

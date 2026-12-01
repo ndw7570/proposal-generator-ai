@@ -11,6 +11,8 @@ from pathlib import Path
 import olefile
 import pymupdf
 
+from . import kordoc_bridge
+
 HWPTAG_PARA_TEXT = 67
 _HWP_FLAG_COMPRESSED = 0x01
 _HWP_FLAG_PASSWORD = 0x02  # 암호 설정 문서
@@ -81,6 +83,10 @@ def _hwp_para_text(buf: bytes) -> str:
 
 
 def _hwp(path: Path) -> str:
+    # kordoc 이 있으면 그쪽이 더 정확하다(표·각주 포함). 없거나 실패하면 자체 파서.
+    text = kordoc_bridge.hwp_text(path)
+    if text and text.strip():
+        return text
     ole = olefile.OleFileIO(path)
     try:
         header = ole.openstream("FileHeader").read()

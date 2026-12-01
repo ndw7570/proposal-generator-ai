@@ -149,3 +149,19 @@ def test_hwpx_section_cap(tmp_path, monkeypatch):
         z.writestr("Contents/section0.xml", "<hp:p><hp:t>" + "가" * 100_000 + "</hp:t></hp:p>")
     monkeypatch.setattr(ex, "MAX_STREAM_BYTES", 1000)
     assert extract_text(p).status == "오류: 압축 해제 한도 초과"
+
+
+def test_hwp_text_prefers_kordoc(tmp_path, monkeypatch):
+    p = tmp_path / "a.hwp"
+    p.write_bytes(b"x")
+    monkeypatch.setattr(ex.kordoc_bridge, "hwp_text", lambda path: "평가항목 배점 (kordoc)")
+    r = extract_text(p)
+    assert r.status == "ok" and r.text.endswith("(kordoc)")
+
+
+def test_hwp_text_falls_back_when_kordoc_unavailable(tmp_path, monkeypatch):
+    p = tmp_path / "pw.hwp"
+    p.write_bytes(b"dummy")
+    monkeypatch.setattr(ex.kordoc_bridge, "hwp_text", lambda path: None)
+    monkeypatch.setattr(ex.olefile, "OleFileIO", _fake_ole(0x02))
+    assert extract_text(p).status == "암호화 문서"  # 자체 파서 경로로 처리됨
