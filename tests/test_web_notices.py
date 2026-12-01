@@ -127,3 +127,13 @@ def test_detail_unsaved(tmp_path):
     c.get("/api/notices")
     d = c.get(f"/api/notices/{PID}").json()
     assert d["공고"]["공고ID"] == PID and d["저장파일"] == [] and d["결과"] is None
+
+
+def test_busy_notice_returns_409(tmp_path):
+    c, _, store = make(tmp_path)
+    c.post(f"/api/notices/{PID}/fetch")
+    with store.lock(PID):
+        assert c.post(f"/api/notices/{PID}/fetch").status_code == 409
+        r = c.post(f"/api/notices/{PID}/analyze")
+        assert r.status_code == 409
+        assert "처리 중" in r.json()["detail"]

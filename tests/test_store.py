@@ -87,3 +87,52 @@ def test_result_roundtrip(tmp_path):
 def test_unsaved_notice_has_no_files(tmp_path):
     s = store(tmp_path, {})
     assert s.files("PBLN_1") == [] and s.meta("PBLN_1") is None
+
+
+def test_case_only_names_both_kept(tmp_path):
+    s = store(tmp_path, {"https://f/1": b"upper", "https://f/2": b"lower"})
+    n = notice([("A.pdf", "https://f/1", "첨부"), ("a.pdf", "https://f/2", "첨부")])
+    res = s.save(n)
+    assert res.저장 == ["A.pdf", "2_a.pdf"]
+    assert sorted(p.read_bytes() for p in s.files(n.공고ID)) == [b"lower", b"upper"]
+
+
+def test_unexpected_url_error_does_not_abort(tmp_path):
+    s = store(tmp_path, {"https://f/ok": b"ok"})
+    n = notice([("bad.pdf", "", "공고문"), ("ok.pdf", "https://f/ok", "첨부")])
+    res = s.save(n)
+    assert res.저장 == ["ok.pdf"]
+    assert res.실패[0][0] == "bad.pdf"
+
+
+def test_resave_clears_old_result(tmp_path):
+    s = store(tmp_path, {"https://f/p": b"x"})
+    n = notice([("a.pdf", "https://f/p", "공고문")])
+    s.save(n)
+    s.save_result(n.공고ID, {"결과": []})
+    s.save(n)
+    assert s.load_result(n.공고ID) is None
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="열린 파일 잠금은 Windows 동작")
+def test_resave_with_open_file_is_busy_and_keeps_old(tmp_path):
+    from notice_analyzer.store import StoreBusy
+    s = store(tmp_path, {"https://f/p": b"old"})
+    n = notice([("a.pdf", "https://f/p", "공고문")])
+    s.save(n)
+    f = s.files(n.공고ID)[0]
+    with f.open("rb"):
+        with pytest.raises(StoreBusy):
+            s.save(n)
+    assert [p.read_bytes() for p in s.files(n.공고ID)] == [b"old"]
+
+
+def test_lock_rejects_second_holder(tmp_path):
+    from notice_analyzer.store import StoreBusy
+    s = store(tmp_path, {})
+    with s.lock("PBLN_1"):
+        with pytest.raises(StoreBusy):
+            with s.lock("PBLN_1"):
+                pass
+    with s.lock("PBLN_1"):  # 풀린 뒤에는 다시 잡힌다
+        pass

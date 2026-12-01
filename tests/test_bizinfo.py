@@ -99,3 +99,12 @@ def test_settings_bizinfo_and_data_dir(tmp_path, monkeypatch):
     assert s.bizinfo_api_key == "k1"
     assert s.data_dir == tmp_path / "d"
     assert Settings.load(tmp_path / "none.env").data_dir.name == "data"
+
+
+def test_empty_names_with_url_kept():
+    it = item("PBLN_4", "t", printFileNm="", printFlpthNm="https://f/print",
+              fileNm="a.hwp@@c.pdf", flpthNm="https://f/a@https://f/b@https://f/c")
+    c, _ = client_returning({"jsonArray": [it]})
+    files = c.fetch_all()[0].파일
+    assert [(f.이름, f.주소) for f in files] == [
+        ("", "https://f/print"), ("a.hwp", "https://f/a"), ("", "https://f/b"), ("c.pdf", "https://f/c")]

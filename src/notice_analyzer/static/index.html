@@ -158,7 +158,9 @@
   }
 
   // ---------- 공고 목록 ----------
+  // busy: 공고별 진행 중 작업. 다른 공고로 옮겨 가도 진행 상태와 결과가 섞이지 않게 공고ID로 따로 기억한다.
   let notices = [], selected = null, timer = null;
+  const busy = {};
 
   async function loadList(refresh = false) {
     $("count").textContent = "불러오는 중…";
@@ -198,6 +200,7 @@
     selected = id;
     drawList();
     const d = await api(`/api/notices/${encodeURIComponent(id)}`).catch((e) => ({ error: e.message }));
+    if (selected !== id) return;  // 응답을 기다리는 사이 다른 공고를 눌렀다
     if (d.error) { $("detail").innerHTML = `<p class="msg err">${esc(d.error)}</p>`; return; }
     const n = d["공고"] || {};
     const saved = d["저장파일"];
@@ -217,34 +220,40 @@
       </div>
       <p id="dmsg" class="msg">${saved.length ? `저장됨: ${saved.map(esc).join(", ")}` : "가져오기를 누르면 공고문과 첨부를 자동으로 저장합니다."}</p>
       <div id="dout">${d["결과"] ? renderReport(d["결과"]) : ""}</div>`;
-    let last = d["결과"];
-    $("b-fetch").onclick = async () => {
-      setBusy(true, "공고문과 첨부를 내려받는 중…");
-      try {
-        const r = await api(`/api/notices/${encodeURIComponent(id)}/fetch`, { method: "POST" });
-        const fail = r["실패"].length ? ` · 실패 ${r["실패"].map((x) => `${esc(x[0])}(${esc(x[1])})`).join(", ")}` : "";
-        await loadList();
-        await openDetail(id);
-        $("dmsg").innerHTML = `저장 완료: ${r["저장"].map(esc).join(", ") || "없음"}${fail}`;
-      } catch (e) { setBusy(false); msg("가져오기 실패: " + e.message, true); }
-    };
-    $("b-analyze").onclick = async () => {
-      setBusy(true, "채점표 분석 중… 로컬 LLM 응답에 1~3분 걸릴 수 있습니다.");
-      try {
-        last = await api(`/api/notices/${encodeURIComponent(id)}/analyze`, { method: "POST" });
-        $("dout").innerHTML = renderReport(last);
-        setBusy(false);
-        msg(`분석 완료: 채점표 ${last["결과"].length}개`);
-        $("b-dl").disabled = false;
-      } catch (e) { setBusy(false); msg("분석 실패: " + e.message, true); }
-    };
+    const last = d["결과"];
+    if (busy[id]) { setButtons(true); msg(busy[id]); }
+    $("b-fetch").onclick = () => run(id, "공고문과 첨부를 내려받는 중…", "fetch", (r) => {
+      const fail = r["실패"].length ? ` · 실패 ${r["실패"].map((x) => `${x[0]}(${x[1]})`).join(", ")}` : "";
+      return `저장 완료: ${r["저장"].join(", ") || "없음"}${fail}`;
+    }, "가져오기 실패: ");
+    $("b-analyze").onclick = () => run(id, "채점표 분석 중… 로컬 LLM 응답에 1~4분 걸릴 수 있습니다.", "analyze",
+      (r) => `분석 완료: 채점표 ${r["결과"].length}개`, "분석 실패: ");
     $("b-dl").onclick = () => download(last, `채점기준_${id}.json`);
   }
 
-  function setBusy(on, text) {
-    ["b-fetch", "b-analyze"].forEach((k) => { if ($(k)) $(k).disabled = on; });
-    if (!on && $("b-analyze")) $("b-analyze").disabled = false;
-    if (text) msg(text);
+  // 결과는 서버에 저장되므로, 끝났을 때 그 공고가 열려 있으면 다시 그리고 아니면 목록만 갱신한다.
+  async function run(id, busyText, action, doneText, failPrefix) {
+    busy[id] = busyText;
+    setButtons(true);
+    msg(busyText);
+    let text, err = false;
+    try {
+      const r = await api(`/api/notices/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+      text = doneText(r);
+    } catch (e) {
+      text = failPrefix + e.message;
+      err = true;
+    }
+    delete busy[id];
+    await loadList();
+    if (selected === id) {
+      await openDetail(id);
+      if (selected === id) msg(text, err);
+    }
+  }
+
+  function setButtons(disabled) {
+    ["b-fetch", "b-analyze"].forEach((k) => { if ($(k)) $(k).disabled = disabled; });
   }
   function msg(text, err = false) {
     const m = $("dmsg");

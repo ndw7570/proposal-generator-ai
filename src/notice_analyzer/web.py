@@ -14,7 +14,7 @@ from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
 from .config import Settings
 from .llm import LLMClient, OpenAICompatClient
 from .pipeline import analyze_files
-from .store import NoticeStore, valid_id
+from .store import NoticeStore, StoreBusy, valid_id
 
 MAX_BYTES = 50 * 1024 * 1024
 LIST_TTL_SECONDS = 600
@@ -98,18 +98,26 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         target = next((n for n in load_notices(refresh=True) if n.공고ID == notice_id), None)
         if target is None:
             raise HTTPException(404, "목록에 없는 공고입니다(마감·삭제되었을 수 있음)")
-        res = store.save(target)
+        try:
+            with store.lock(notice_id):
+                res = store.save(target)
+        except StoreBusy as e:
+            raise HTTPException(409, str(e))
         return {"저장": res.저장, "실패": [list(x) for x in res.실패]}
 
     @app.post("/api/notices/{notice_id}/analyze")
     def analyze_saved(notice_id: str) -> dict:
         check_id(notice_id)
-        files = store.files(notice_id)
-        if not files:
-            raise HTTPException(400, "저장된 공고문이 없습니다. 먼저 [가져오기]를 눌러 주세요")
-        with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
-            report = analyze_files(files, client, Path(tmp)).model_dump()
-        store.save_result(notice_id, report)
+        try:
+            with store.lock(notice_id):
+                files = store.files(notice_id)
+                if not files:
+                    raise HTTPException(400, "저장된 공고문이 없습니다. 먼저 [가져오기]를 눌러 주세요")
+                with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+                    report = analyze_files(files, client, Path(tmp)).model_dump()
+                store.save_result(notice_id, report)
+        except StoreBusy as e:
+            raise HTTPException(409, str(e))
         return report
 
     @app.post("/api/analyze")

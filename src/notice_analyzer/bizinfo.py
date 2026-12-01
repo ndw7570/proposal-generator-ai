@@ -44,12 +44,13 @@ def _clean(text: str | None) -> str:
 
 def _files(it: dict) -> list[RemoteFile]:
     out = []
-    if it.get("printFileNm") and it.get("printFlpthNm"):
-        out.append(RemoteFile(이름=it["printFileNm"], 주소=it["printFlpthNm"], 구분="공고문"))
+    # 이름이 비어도 주소가 있으면 받는다(저장소가 "파일N" 으로 이름을 붙인다).
+    if it.get("printFlpthNm"):
+        out.append(RemoteFile(이름=it.get("printFileNm") or "", 주소=it["printFlpthNm"], 구분="공고문"))
     names = (it.get("fileNm") or "").split("@")
     urls = (it.get("flpthNm") or "").split("@")
     for name, url in zip(names, urls):
-        if name and url:
+        if url:
             out.append(RemoteFile(이름=name, 주소=url, 구분="첨부"))
     return out
 
