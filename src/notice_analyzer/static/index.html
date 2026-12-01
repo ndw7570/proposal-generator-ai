@@ -205,20 +205,25 @@
     const n = d["공고"] || {};
     const saved = d["저장파일"];
     const remote = (n["파일"] || []).map((f) => `<li>${esc(f["이름"])} <span class="tag">${esc(f["구분"])}</span></li>`).join("");
+    const fileUrl = (name) => `/api/notices/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`;
+    const savedList = saved.map((name) => `<li>${esc(name)}
+      <a href="${fileUrl(name)}" target="_blank" rel="noopener">열기</a> ·
+      <a href="${fileUrl(name)}?download=true">다운로드</a></li>`).join("");
     $("detail").innerHTML = `
       <h2>${esc(n["공고명"] || id)}</h2>
       <p class="meta">${esc(n["대분류"])} · ${esc(n["중분류"])} · 대상 ${esc(n["대상"])}</p>
       <p class="meta">${esc(n["소관기관"])} / ${esc(n["수행기관"])} · 신청기간 ${esc(n["신청기간"])}</p>
       ${n["상세링크"] ? `<p class="meta"><a href="${esc(n["상세링크"])}" target="_blank" rel="noopener">기업마당에서 보기</a></p>` : ""}
       ${n["요약"] ? `<div class="summary">${esc(n["요약"])}</div>` : ""}
-      <p class="meta" style="margin-top:10px"><b>공고 파일</b> ${remote ? "" : "(없음)"}</p>
-      <ul class="files">${remote}</ul>
+      ${saved.length
+        ? `<p class="meta" style="margin-top:10px"><b>저장된 파일</b> (pdf 는 브라우저에서 열리고, hwp·hwpx 는 내려받아 한글로 엽니다)</p><ul class="files">${savedList}</ul>`
+        : `<p class="meta" style="margin-top:10px"><b>공고 파일</b> ${remote ? "" : "(없음)"}</p><ul class="files">${remote}</ul>`}
       <div class="bar">
         <button id="b-fetch" class="act">${saved.length ? "다시 가져오기" : "가져오기"}</button>
         <button id="b-analyze" class="act" ${saved.length ? "" : "disabled"}>채점표 분석하기</button>
         <button id="b-dl" class="act sub" ${d["결과"] ? "" : "disabled"}>JSON 내려받기</button>
       </div>
-      <p id="dmsg" class="msg">${saved.length ? `저장됨: ${saved.map(esc).join(", ")}` : "가져오기를 누르면 공고문과 첨부를 자동으로 저장합니다."}</p>
+      <p id="dmsg" class="msg">${saved.length ? "" : "가져오기를 누르면 공고문과 첨부를 자동으로 저장합니다."}</p>
       <div id="dout">${d["결과"] ? renderReport(d["결과"]) : ""}</div>`;
     const last = d["결과"];
     if (busy[id]) { setButtons(true); msg(busy[id]); }

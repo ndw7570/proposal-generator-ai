@@ -137,3 +137,32 @@ def test_busy_notice_returns_409(tmp_path):
         r = c.post(f"/api/notices/{PID}/analyze")
         assert r.status_code == 409
         assert "처리 중" in r.json()["detail"]
+
+
+def test_saved_file_open_and_download(tmp_path):
+    c, _, _ = make(tmp_path)
+    c.post(f"/api/notices/{PID}/fetch")
+    r = c.get(f"/api/notices/{PID}/files/공고문.hwpx")
+    assert r.status_code == 200
+    assert r.content[:2] == b"PK"
+    assert "inline" in r.headers["content-disposition"]
+    d = c.get(f"/api/notices/{PID}/files/공고문.hwpx?download=true")
+    assert "attachment" in d.headers["content-disposition"]
+
+
+def test_pdf_served_inline_as_pdf(tmp_path):
+    files = {"https://f/p": b"%PDF-1.4 test"}
+    notices = [Notice(공고ID=PID, 공고명="x", 대분류="기술",
+                      파일=[RemoteFile(이름="공고문.pdf", 주소="https://f/p", 구분="공고문")])]
+    c, _, _ = make(tmp_path, notices=notices, files=files)
+    c.post(f"/api/notices/{PID}/fetch")
+    r = c.get(f"/api/notices/{PID}/files/공고문.pdf")
+    assert r.headers["content-type"] == "application/pdf"
+
+
+def test_file_route_rejects_unknown_and_traversal(tmp_path):
+    c, _, _ = make(tmp_path)
+    c.post(f"/api/notices/{PID}/fetch")
+    assert c.get(f"/api/notices/{PID}/files/없는파일.pdf").status_code == 404
+    assert c.get(f"/api/notices/{PID}/files/..%2Fmeta.json").status_code == 404
+    assert c.get("/api/notices/abc/files/a.pdf").status_code == 400

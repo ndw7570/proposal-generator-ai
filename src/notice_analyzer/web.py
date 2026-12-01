@@ -3,12 +3,13 @@
 실행: python -m uvicorn notice_analyzer.web:app --host 127.0.0.1 --port 8015
 """
 
+import mimetypes
 import tempfile
 import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
 from .config import Settings
@@ -90,6 +91,18 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
             "저장파일": [p.name for p in store.files(notice_id)],
             "결과": store.load_result(notice_id),
         }
+
+    @app.get("/api/notices/{notice_id}/files/{name}")
+    def saved_file(notice_id: str, name: str, download: bool = False) -> FileResponse:
+        check_id(notice_id)
+        # 이름을 경로로 쓰지 않고 저장된 파일 목록에서 정확히 같은 이름만 찾는다(경로 조작 방지).
+        path = next((p for p in store.files(notice_id) if p.name == name), None)
+        if path is None:
+            raise HTTPException(404, "저장된 파일이 아닙니다")
+        media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        # pdf 는 브라우저에서 바로 보이고, hwp·hwpx 는 내려받아 한글로 연다.
+        return FileResponse(path, media_type=media, filename=path.name,
+                            content_disposition_type="attachment" if download else "inline")
 
     @app.post("/api/notices/{notice_id}/fetch")
     def fetch(notice_id: str) -> dict:
