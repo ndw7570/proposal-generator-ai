@@ -1,0 +1,41 @@
+"""설정: .env(키=값)를 읽고, 같은 이름의 환경변수가 있으면 그쪽이 이긴다."""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_ENV = Path(__file__).resolve().parents[2] / ".env"
+
+
+def _read_env(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    values = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
+@dataclass
+class Settings:
+    llm_base_url: str
+    llm_model: str
+    llm_api_key: str | None
+    llm_timeout: float
+
+    @classmethod
+    def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
+        file_values = _read_env(env_path)
+
+        def get(key: str, default: str = "") -> str:
+            return os.environ.get(key) or file_values.get(key) or default
+
+        return cls(
+            llm_base_url=get("LLM_BASE_URL", "http://localhost:11434/v1"),
+            llm_model=get("LLM_MODEL"),
+            llm_api_key=get("LLM_API_KEY") or None,
+            llm_timeout=float(get("LLM_TIMEOUT", "120")),
+        )
