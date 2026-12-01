@@ -20,6 +20,12 @@ def _read_env(path: Path) -> dict[str, str]:
     return values
 
 
+def _vendor_kordoc() -> str:
+    """저장소에 소스째 들어 있는 kordoc(vendor/kordoc)을 빌드했으면 그 경로. 설정 없이도 쓰이게 한다."""
+    cli = REPO_ROOT / "vendor" / "kordoc" / "dist" / "cli.js"
+    return str(cli) if cli.is_file() else ""
+
+
 @dataclass
 class Settings:
     llm_base_url: str
@@ -46,5 +52,5 @@ class Settings:
             llm_reasoning_effort=get("LLM_REASONING_EFFORT") or None,
             bizinfo_api_key=get("BIZINFO_API_KEY"),
             data_dir=Path(get("DATA_DIR") or REPO_ROOT / "data"),
-            kordoc_cli=get("KORDOC_CLI"),
+            kordoc_cli=get("KORDOC_CLI") or _vendor_kordoc(),
         )

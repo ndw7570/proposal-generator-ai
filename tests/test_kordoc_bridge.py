@@ -83,3 +83,15 @@ def test_shutdown_close_swallows_errors():
             raise RuntimeError("can't register atexit after shutdown")
 
     kb._safe_close(Boom())  # 종료 중 오류로 traceback 을 찍지 않는다
+
+
+def test_settings_default_kordoc_cli_is_vendor_build(tmp_path, monkeypatch):
+    from notice_analyzer import config
+    monkeypatch.delenv("KORDOC_CLI", raising=False)
+    fake_root = tmp_path / "repo"
+    cli = fake_root / "vendor" / "kordoc" / "dist" / "cli.js"
+    monkeypatch.setattr(config, "REPO_ROOT", fake_root)
+    assert config.Settings.load(tmp_path / "none.env").kordoc_cli == ""  # 빌드 전이면 비어 있음
+    cli.parent.mkdir(parents=True)
+    cli.write_text("// built", encoding="utf-8")
+    assert config.Settings.load(tmp_path / "none.env").kordoc_cli == str(cli)
