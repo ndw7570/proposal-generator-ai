@@ -158,7 +158,7 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         return report
 
     def rubric_source(notice_id: str, index: int) -> tuple[Rubric, str]:
-        """저장된 결과의 index 번째 채점표와 그 출처 위치의 원문([AI 검토]·[빠른 점검] 공용)."""
+        """저장된 결과의 index 번째 채점표와 그 출처 위치의 원문([검토]·[LLM 검토] 공용)."""
         result = store.load_result(notice_id)
         if not result:
             raise HTTPException(400, "분석 결과가 없습니다. 먼저 [채점표 분석하기]를 눌러 주세요")
@@ -199,7 +199,7 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
     def check(notice_id: str, index: int) -> dict:
         check_id(notice_id)
         if kanana_client is None:
-            raise HTTPException(400, ".env 에 KANANA_BASE_URL 이 없어 빠른 점검을 쓸 수 없습니다")
+            raise HTTPException(400, ".env 에 KANANA_BASE_URL 이 없어 [검토](결정모델)를 쓸 수 없습니다")
         rubric, source = rubric_source(notice_id, index)
         t0 = time.time()
         ck = check_rubric(kanana_client, rubric, source)

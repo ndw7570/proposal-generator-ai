@@ -36,8 +36,8 @@ class Settings:
     bizinfo_api_key: str = ""
     data_dir: Path = REPO_ROOT / "data"
     kordoc_cli: str = ""
-    llm_review_models: list[str] = field(default_factory=list)  # [AI 검토] 에서 고를 모델(비면 LLM_MODEL)
-    kanana_base_url: str = ""  # 카나나 판단 모델 게이트(빠른 점검). 비우면 점검 끔
+    llm_review_models: list[str] = field(default_factory=list)  # [LLM 분석]·[LLM 검토] 에서 고를 LLM(비면 LLM_MODEL)
+    kanana_base_url: str = ""  # 결정모델(카나나) 게이트([검토] 버튼). 비우면 끔
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":

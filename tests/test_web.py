@@ -108,7 +108,7 @@ def test_index_shows_category_and_share_columns(tmp_path):
 
 def test_index_has_review_button(tmp_path):
     r = _client(tmp_path).get("/")
-    assert "AI 검토" in r.text and "/api/review-models" in r.text
+    assert "LLM 검토" in r.text and "/api/review-models" in r.text
 
 
 def test_index_has_llm_button(tmp_path):
@@ -118,7 +118,8 @@ def test_index_has_llm_button(tmp_path):
 
 def test_index_has_quick_check(tmp_path):
     r = _client(tmp_path).get("/")
-    assert "/api/check-enabled" in r.text and "빠른 점검" in r.text
+    assert "/api/check-enabled" in r.text and "ckbtn" in r.text
+    assert "quickCheck(id);" not in r.text  # 자동 실행 없이 버튼으로만
 
 
 def test_upload_llm_analyze_model_must_be_in_llm_list(tmp_path):
