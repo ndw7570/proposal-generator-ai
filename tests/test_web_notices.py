@@ -239,3 +239,49 @@ def test_analyze_bad_mode_rejected(tmp_path):
     c, _, _ = make(tmp_path)
     c.post(f"/api/notices/{PID}/fetch")
     assert c.post(f"/api/notices/{PID}/analyze", params={"mode": "x"}).status_code == 422
+
+
+class FakeKanana:
+    def __init__(self):
+        self.states = []
+
+    def decide(self, state, questions):
+        self.states.append(state)
+        return {k: {"type": "noul", "noul": 0.9 if i == 0 else 0.1} for i, k in enumerate(questions)}
+
+
+def make_check(tmp_path, kanana):
+    from test_tables import _hwpx_with_table
+    store = NoticeStore(tmp_path / "data")
+    files = tmp_path / "data" / "notices" / PID / "files"
+    files.mkdir(parents=True)
+    _hwpx_with_table(files / "공고문.hwpx", [(0, 0, "평가항목", 1), (0, 1, "배점", 1),
+                                           (1, 0, "기술성", 1), (1, 1, "60", 1), (2, 0, "사업성", 1), (2, 1, "40", 1)])
+    store.save_result(PID, {"파일들": [], "결과": [{"경고": [], "채점표": {
+        "유형": "A", "총점": 100, "항목": [{"대항목": "기술성", "배점": 60}, {"대항목": "사업성", "배점": 40}],
+        "출처": {"파일": "공고문.hwpx", "근거": "표 인식(규칙) · 표1"}}}]})
+    app = create_app(client=FakeLLM(), tmp_root=tmp_path, bizinfo=FakeBizinfo(), store=store,
+                     review_models=["m"], kanana_client=kanana)
+    return TestClient(app)
+
+
+def test_check_marks_suspicious_items_against_source_table(tmp_path):
+    k = FakeKanana()
+    c = make_check(tmp_path, k)
+    r = c.post(f"/api/notices/{PID}/check", params={"index": 0})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["판정"] == "의심" and [x["의심"] for x in body["항목"]] == [False, True]
+    assert "기술성 | 60" in k.states[0] and isinstance(body["초"], float)
+
+
+def test_check_unavailable_without_kanana(tmp_path):
+    c = make_check(tmp_path, None)
+    assert c.get("/api/check-enabled").json() == {"사용": False}
+    assert c.post(f"/api/notices/{PID}/check", params={"index": 0}).status_code == 400
+
+
+def test_check_bad_index_is_404(tmp_path):
+    c = make_check(tmp_path, FakeKanana())
+    assert c.get("/api/check-enabled").json() == {"사용": True}
+    assert c.post(f"/api/notices/{PID}/check", params={"index": 3}).status_code == 404

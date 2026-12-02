@@ -37,6 +37,7 @@ class Settings:
     data_dir: Path = REPO_ROOT / "data"
     kordoc_cli: str = ""
     llm_review_models: list[str] = field(default_factory=list)  # [AI 검토] 에서 고를 모델(비면 LLM_MODEL)
+    kanana_base_url: str = ""  # 카나나 판단 모델 게이트(빠른 점검). 비우면 점검 끔
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
@@ -56,4 +57,5 @@ class Settings:
             kordoc_cli=get("KORDOC_CLI") or _vendor_kordoc(),
             llm_review_models=[m.strip() for m in get("LLM_REVIEW_MODELS").split(",") if m.strip()]
             or ([get("LLM_MODEL")] if get("LLM_MODEL") else []),
+            kanana_base_url=get("KANANA_BASE_URL"),
         )

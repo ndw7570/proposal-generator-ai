@@ -16,6 +16,7 @@ from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
 from .config import Settings
 from .llm import LLMClient, OpenAICompatClient
 from .pipeline import analyze_files
+from .kanana import KananaClient, check_rubric
 from .review import reasoning_for, review_rubric, source_text
 from .rubric import Rubric
 from .unpack import unpack_uploads
@@ -46,8 +47,10 @@ class _MissingKey:
 
 def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
                max_bytes: int = MAX_BYTES, bizinfo=None, store: NoticeStore | None = None,
-               review_client=None, review_models: list[str] | None = None) -> FastAPI:
+               review_client=None, review_models: list[str] | None = None, kanana_client=...) -> FastAPI:
     settings = Settings.load()
+    if kanana_client is ...:  # None 은 "점검 끔"으로 쓰므로 기본값은 따로 둔다
+        kanana_client = KananaClient(settings.kanana_base_url) if settings.kanana_base_url else None
     if review_models is None:
         review_models = settings.llm_review_models
     if review_client is None:
@@ -144,16 +147,8 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
             raise HTTPException(409, str(e))
         return report
 
-    @app.get("/api/review-models")
-    def list_review_models() -> dict:
-        return {"모델": review_models}
-
-    @app.post("/api/notices/{notice_id}/review")
-    def review(notice_id: str, index: int, model: str) -> dict:
-        check_id(notice_id)
-        # 모델 이름을 그대로 서버로 넘기므로 설정에 적힌 것만 받는다.
-        if model not in review_models:
-            raise HTTPException(400, "검토 모델 목록에 없는 모델입니다")
+    def rubric_source(notice_id: str, index: int) -> tuple[Rubric, str]:
+        """저장된 결과의 index 번째 채점표와 그 출처 위치의 원문([AI 검토]·[빠른 점검] 공용)."""
         result = store.load_result(notice_id)
         if not result:
             raise HTTPException(400, "분석 결과가 없습니다. 먼저 [채점표 분석하기]를 눌러 주세요")
@@ -169,9 +164,36 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
                     source = source_text(path, rubric.출처.근거) if path else ""
         except StoreBusy as e:
             raise HTTPException(409, str(e))
+        return rubric, source
+
+    @app.get("/api/review-models")
+    def list_review_models() -> dict:
+        return {"모델": review_models}
+
+    @app.post("/api/notices/{notice_id}/review")
+    def review(notice_id: str, index: int, model: str) -> dict:
+        check_id(notice_id)
+        # 모델 이름을 그대로 서버로 넘기므로 설정에 적힌 것만 받는다.
+        if model not in review_models:
+            raise HTTPException(400, "검토 모델 목록에 없는 모델입니다")
+        rubric, source = rubric_source(notice_id, index)
         t0 = time.time()
         rv = review_rubric(review_client(model), rubric, source)
         return rv.model_dump() | {"모델": model, "초": round(time.time() - t0, 1)}
+
+    @app.get("/api/check-enabled")
+    def check_enabled() -> dict:
+        return {"사용": kanana_client is not None}
+
+    @app.post("/api/notices/{notice_id}/check")
+    def check(notice_id: str, index: int) -> dict:
+        check_id(notice_id)
+        if kanana_client is None:
+            raise HTTPException(400, ".env 에 KANANA_BASE_URL 이 없어 빠른 점검을 쓸 수 없습니다")
+        rubric, source = rubric_source(notice_id, index)
+        t0 = time.time()
+        ck = check_rubric(kanana_client, rubric, source)
+        return ck.model_dump() | {"초": round(time.time() - t0, 1)}
 
     @app.post("/api/analyze")
     def analyze(files: list[UploadFile], mode: Literal["rule", "llm"] = "rule") -> dict:

@@ -114,3 +114,8 @@ def test_index_has_review_button(tmp_path):
 def test_index_has_llm_button(tmp_path):
     r = _client(tmp_path).get("/")
     assert "LLM 분석" in r.text and "mode=llm" in r.text
+
+
+def test_index_has_quick_check(tmp_path):
+    r = _client(tmp_path).get("/")
+    assert "/api/check-enabled" in r.text and "빠른 점검" in r.text

@@ -48,6 +48,7 @@
   th { background:#f2f4f7; font-weight:600; }
   td.num, th.num { text-align:right; white-space:nowrap; width:70px; }
   tr.big td { font-weight:600; background:#fafbfc; }
+  .ck { font-weight:400; font-size:12px; } .ck.good { color:#1a7f37; } .ck.bad { color:#b35900; }
   tr.sub td:first-child { padding-left:26px; color:#344054; }
   .warn { background:var(--warn); border-radius:8px; padding:7px 11px; margin:8px 0; font-size:13px; }
   details { margin-top:8px; font-size:13px; color:#475467; }
@@ -141,23 +142,24 @@
     }
     rep["결과"].forEach((res, idx) => {
       const r = res["채점표"];
-      const items = r["항목"].map((it) => {
+      const items = r["항목"].map((it, k) => {
         const subs = it["세부"].map((d) => {
           const scale = d["척도"] ? ` <span class="tag">${esc(d["척도"])}</span>` : "";
           return `<tr class="sub"><td>${esc(d["내용"])}${scale}</td><td></td><td class="num">${esc(num(d["배점"]))}</td><td class="num">${esc(pct(d["분량비율"]))}</td></tr>`;
         }).join("");
         const way = it["방식"] ? ` <span class="tag">${esc(it["방식"])}</span>` : "";
-        return `<tr class="big"><td>${esc(it["대항목"])}${way}</td><td>${esc(it["표준분류"] || "")}</td><td class="num">${esc(num(it["배점"]))}</td><td class="num">${esc(pct(it["분량비율"]))}</td></tr>${subs}`;
+        return `<tr class="big" data-k="${k}"><td>${esc(it["대항목"])}${way} <span class="ck"></span></td><td>${esc(it["표준분류"] || "")}</td><td class="num">${esc(num(it["배점"]))}</td><td class="num">${esc(pct(it["분량비율"]))}</td></tr>${subs}`;
       }).join("");
       const warns = res["경고"].map((w) => `<div class="warn">⚠ ${esc(w)} - 원문과 대조해 주세요</div>`).join("");
       const extra = [["척도", r["척도"]], ["정량기준", r["정량기준"].join(" / ")], ["가점", r["가점"].join(" / ")], ["감점", r["감점"].join(" / ")]]
         .filter(([, v]) => v).map(([k, v]) => `<p class="meta"><b>${k}</b> ${esc(v)}</p>`).join("");
-      html += `<section class="res">
+      html += `<section class="res" data-i="${idx}">
         <h3><span class="tag">${esc(TYPE[r["유형"]] || r["유형"])}</span>${esc(r["출처"]["파일"])}</h3>
         <p class="meta">평가단계 ${esc(r["평가단계"] || "-")} · 총점 ${num(r["총점"])}</p>
         ${warns}
         ${items ? `<table><tr><th>평가항목</th><th title="표준분류(보조 표시) - 목차는 평가항목 이름을 그대로 씁니다">분류</th><th class="num">배점</th><th class="num" title="배점 비중 = 권장 분량 비율">분량</th></tr>${items}</table>` : `<p class="empty">항목 표 없음</p>`}
         ${extra}
+        ${reviewable && checkEnabled && r["항목"].length ? `<p class="ckout meta">빠른 점검 대기…</p>` : ""}
         ${reviewable && reviewModels.length ? `<div class="bar rv" data-i="${idx}">
           <select class="rvmodel">${reviewModels.map((m) => `<option>${esc(m)}</option>`).join("")}</select>
           <button class="act sub rvbtn">AI 검토</button> <span class="rvout meta"></span></div>` : ""}
@@ -170,7 +172,8 @@
   // ---------- 공고 목록 ----------
   // busy: 공고별 진행 중 작업. 다른 공고로 옮겨 가도 진행 상태와 결과가 섞이지 않게 공고ID로 따로 기억한다.
   let notices = [], selected = null, timer = null;
-  let reviewModels = [];
+  let reviewModels = [], checkEnabled = false;
+  api("/api/check-enabled").then((r) => { checkEnabled = !!r["사용"]; }).catch(() => {});
   api("/api/review-models").then((r) => { reviewModels = r["모델"] || []; }).catch(() => {});
   const busy = {};
 
@@ -252,6 +255,34 @@
     document.querySelectorAll("#dout .rv").forEach((box) => {
       box.querySelector(".rvbtn").onclick = () => review(id, box);
     });
+    quickCheck(id);
+  }
+
+  // 빠른 점검(카나나 판단 모델): 화면을 열면 채점표마다 자동으로 돌려 의심 항목에 ⚠ 를 붙인다.
+  // 서버가 요청을 하나씩 처리하므로 차례로 보낸다. 엔진이 꺼져 있으면 첫 건은 40~55초 걸린다.
+  async function quickCheck(id) {
+    for (const sec of document.querySelectorAll("#dout section.res[data-i]")) {
+      const out = sec.querySelector(".ckout");
+      if (!out) continue;
+      out.textContent = "빠른 점검 중…";
+      try {
+        const r = await api(`/api/notices/${encodeURIComponent(id)}/check?index=${sec.dataset.i}`, { method: "POST" });
+        if (selected !== id) return;
+        r["항목"].forEach((x, k) => {
+          const ck = sec.querySelector(`tr.big[data-k="${k}"] .ck`);
+          if (!ck) return;
+          ck.textContent = x["의심"] ? "⚠ 확인 필요" : "✓";
+          ck.className = "ck " + (x["의심"] ? "bad" : "good");
+          ck.title = `원문 일치 확률 ${Math.round(x["확률"] * 100)}%`;
+        });
+        const head = r["판정"] === "확인" ? "✓ 원문과 맞아 보임" : r["판정"] === "의심" ? "⚠ 원문과 다를 수 있는 항목 있음" : "❔ 점검 못 함";
+        out.textContent = `빠른 점검: ${head} · ${r["초"]}초` + (r["문제"].length ? ` (${r["문제"].join(", ")})` : "") +
+          (r["판정"] === "의심" ? " - 이유는 [AI 검토]로 확인" : "");
+      } catch (e) {
+        if (selected !== id) return;
+        out.textContent = "빠른 점검 실패: " + e.message;
+      }
+    }
   }
 
   // AI 검토: 규칙 결과를 원문과 대조한 판정만 받는다(결과 파일은 바꾸지 않는다).
