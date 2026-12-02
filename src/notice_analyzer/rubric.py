@@ -25,12 +25,16 @@ class _LLMModel(BaseModel):
 class Detail(_LLMModel):
     내용: str
     배점: float | None = None
+    척도: str = ""  # 점수 단계 "10/8/6/3/1" - 표에 있을 때만
+    분량비율: float | None = None  # 세부 배점 / 대항목 배점
 
 
 class Item(_LLMModel):
     대항목: str
     배점: float | None = None
     방식: str = ""
+    표준분류: str = ""  # 보조 표시(taxonomy). 목차는 원래 이름을 쓴다
+    분량비율: float | None = None  # 배점 / 총점
     세부: list[Detail] = []
 
 

@@ -202,3 +202,13 @@ def test_budget_table_loan_column_stays_a(tmp_path):
     f = _with_text(_hwpx_table(tmp_path / "t.hwpx", RULE_ROWS), "계 국고 지방비 융자 자부담 " * 7)
     rep = analyze_files([f], ByFileClient({}, _answer("A")), tmp_path / "w")
     assert rep.결과[0].채점표.유형 == "A"
+
+
+def test_results_carry_category_and_ratio(tmp_path):
+    a = _hwpx_table(tmp_path / "a.hwpx", RULE_ROWS)
+    b = _hwpx_table(tmp_path / "b.hwpx", RULE_ROWS)  # 같은 표가 두 번 와도 하나로
+    rep = analyze_files([a, b], ByFileClient({}, _answer("A")), tmp_path / "w")
+    assert len(rep.결과) == 1
+    items = rep.결과[0].채점표.항목
+    assert all(it.표준분류 for it in items)
+    assert abs(sum(it.분량비율 for it in items) - 1.0) < 1e-6

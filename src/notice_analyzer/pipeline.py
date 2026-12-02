@@ -9,6 +9,7 @@ from .detect import find_candidates
 from .extract import extract_text
 from .llm import LLMClient, analyze_candidate
 from .rubric import Rubric, validate_rubric
+from .structure import annotate
 from .tables import rule_rubrics
 from .unpack import unpack_uploads
 
@@ -59,6 +60,7 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
         key = _dedupe_key(rubric)
         if key not in seen:
             seen.add(key)
+            rubric = annotate(rubric)
             results.append(RubricResult(채점표=rubric, 경고=validate_rubric(rubric)))
 
     # 1단계: 글자 추출 + 규칙(표 인식). 몇 초면 끝난다.
