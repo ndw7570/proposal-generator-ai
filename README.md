@@ -60,6 +60,15 @@ http://127.0.0.1:8015 에서 파일을 끌어다 놓고 "분석". 결과는 "JSO
 
 실제 공고 파일 테스트는 `tests/fixtures/real/` 에 hwp·hwpx·pdf 를 넣으면 돈다(git 제외, 없으면 건너뜀).
 
+## 채점표 표본 조사
+
+```
+PYTHONPATH=src .venv/Scripts/python scripts/sample_rubrics.py 50 20261202   # 건수, 시드
+```
+
+기업마당 공고를 무작위로 받아 규칙(표 인식)만으로 분석하고 `data/samples/<시드>/rubrics.xlsx` 로 정리한다(LLM 안 씀).
+판정: 규칙 인식 / 후보만(규칙 미인식 - 보강 대상) / 채점표 단서 없음 / 읽기 실패. openpyxl 필요(`pip install -e .[dev]`).
+
 ## 한계
 
 - 이미지로만 된 pdf, 배포용(암호화) hwp 는 글자를 못 뽑는다(상태에 사유 표시). OCR 없음.
