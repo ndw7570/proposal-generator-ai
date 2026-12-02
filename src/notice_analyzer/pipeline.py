@@ -13,8 +13,13 @@ from .tables import rule_rubrics
 from .unpack import unpack_uploads
 
 _ORDER = {"A": 0, "B": 1, "C": 2, "D": 3}
-# 표 모양만으로는 사업계획서 평가표와 융자 신용평가표를 가를 수 없어 문서 내용으로 C 를 붙인다.
+# 표 모양만으로는 사업계획서 평가표와 융자 신용평가표를 가를 수 없어 공고 전체 내용으로 C 를 붙인다.
+# 파일 이름(예: "이자보전 지원(융자추천) 심사기준표.hwp")은 강한 신호라 "융자"까지 본다.
 _LOAN = re.compile(r"융자|이차보전|이자보전|신용평가")
+# 본문의 "융자"는 사업비 표("국고 지방비 융자 자부담")·평가방법에도 흔해 세지 않는다(실측: 청년어촌정착 7번).
+# 융자 공고 본문엔 이차보전·신용평가가 수십 번 나온다(실측: 쇄빙선 30번+).
+_LOAN_STRONG = re.compile(r"이차보전|이자보전|신용평가")
+_LOAN_MIN_HITS = 3
 
 
 class FileStatus(BaseModel):
@@ -65,10 +70,12 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
             statuses.append(FileStatus(파일=path.name, 상태=ext.status))
             continue
         texts.append((path, ext.text))
-        found = rule_rubrics(path)
-        if _LOAN.search(ext.text):
-            found = [r.model_copy(update={"유형": "C"}) for r in found]
-        rule_hits[path] = found
+        rule_hits[path] = rule_rubrics(path)
+
+    loan = (sum(len(_LOAN_STRONG.findall(text)) for _, text in texts) >= _LOAN_MIN_HITS
+            or any(_LOAN.search(p.name) for p in unpacked))
+    if loan:
+        rule_hits = {p: [r.model_copy(update={"유형": "C"}) for r in rs] for p, rs in rule_hits.items()}
 
     # 2단계: 규칙으로 채점표를 하나라도 찾았으면 LLM 을 부르지 않는다(공고당 수 분 → 수 초).
     if any(rule_hits.values()):

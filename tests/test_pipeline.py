@@ -169,10 +169,36 @@ def test_rule_result_in_one_file_skips_llm_for_others(tmp_path):
     assert len(rep.결과) == 1
 
 
-def test_rule_table_in_loan_notice_is_type_c(tmp_path):
-    f = _hwpx_table(tmp_path / "loan.hwpx", RULE_ROWS)
+def _with_text(f, text):
     import zipfile as _z
     with _z.ZipFile(f, "a") as z:
-        z.writestr("Contents/section1.xml", '<hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="x"><hp:p><hp:run><hp:t>중소기업 육성자금 융자 이차보전 지원계획</hp:t></hp:run></hp:p></hs:sec>')
+        z.writestr("Contents/section1.xml", '<hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="x"><hp:p><hp:run><hp:t>' + text + '</hp:t></hp:run></hp:p></hs:sec>')
+    return f
+
+
+def test_rule_table_in_loan_notice_is_type_c(tmp_path):
+    # 실측: 쇄빙선 이차보전 공고는 융자 관련 단어가 30번 넘게 나온다.
+    f = _with_text(_hwpx_table(tmp_path / "t.hwpx", RULE_ROWS), "융자 이차보전 신용평가 등급 " * 3)
     rep = analyze_files([f], ByFileClient({}, _answer("A")), tmp_path / "w")
     assert rep.결과[0].채점표.유형 == "C"
+
+
+def test_loan_word_in_file_name_is_type_c(tmp_path):
+    # 실측: 청주 "경영안정자금 이자보전 지원(융자추천) 심사기준표.hwp" - 본문엔 융자 단어가 적을 수 있다.
+    f = _hwpx_table(tmp_path / "이자보전 지원(융자추천) 심사기준표.hwpx", RULE_ROWS)
+    rep = analyze_files([f], ByFileClient({}, _answer("A")), tmp_path / "w")
+    assert rep.결과[0].채점표.유형 == "C"
+
+
+def test_incidental_loan_mention_stays_a(tmp_path):
+    # 실측: 청년어촌정착 평가방법 "사업자금 융자, 자체조달 등 자금마련계획" - 한두 번 언급은 융자 공고가 아니다.
+    f = _with_text(_hwpx_table(tmp_path / "t.hwpx", RULE_ROWS), "사업자금 융자, 자체조달 등 자금마련계획")
+    rep = analyze_files([f], ByFileClient({}, _answer("A")), tmp_path / "w")
+    assert rep.결과[0].채점표.유형 == "A"
+
+
+def test_budget_table_loan_column_stays_a(tmp_path):
+    # 실측: 청년어촌정착 신청서·지침의 사업비 표 "국고 지방비 융자 자부담" 이 여러 번 반복된다.
+    f = _with_text(_hwpx_table(tmp_path / "t.hwpx", RULE_ROWS), "계 국고 지방비 융자 자부담 " * 7)
+    rep = analyze_files([f], ByFileClient({}, _answer("A")), tmp_path / "w")
+    assert rep.결과[0].채점표.유형 == "A"

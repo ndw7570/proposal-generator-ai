@@ -39,9 +39,11 @@ def _num(s: str | None) -> float | None:
 
 def _clean_name(s: str) -> str:
     s = re.sub(r"\s+", " ", s).strip()
-    # "기 술 성" 처럼 글자마다 띄운 이름은 붙인다.
-    if re.fullmatch(r"(\S )+\S", s):
-        s = s.replace(" ", "")
+    # "기 술 성", "기 업 건실도" 처럼 앞에서부터 글자마다 띄운 부분은 붙인다(표 칸 맞춤용 띄어쓰기).
+    tokens = s.split(" ")
+    k = next((i for i, t in enumerate(tokens) if len(t) != 1), len(tokens))
+    if k >= 2:
+        s = " ".join(["".join(tokens[:k])] + tokens[k:])
     return s
 
 
@@ -56,13 +58,19 @@ def _find_col(header: list[str], names: tuple[str, ...], exclude: set[int]) -> i
 def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
     h = next((i for i, r in enumerate(rows) if any(_norm(c).startswith("배점") for c in r)), None)
     if h is None:
-        return None
+        return _parse_named_points(rows, file, where)
     header = rows[h]
     pts_col = next(i for i, c in enumerate(header) if _norm(c).startswith("배점"))
     item_col = _find_col(header, _ITEM_HEADERS, {pts_col})
     group_col = _find_col(header, ("구분",), {pts_col} | ({item_col} if item_col is not None else set()))
     if item_col is None:
         item_col, group_col = (group_col, None) if group_col is not None else (0, None)
+    # 머리 이름만으로 고른 열이 틀릴 수 있다(북구: 오른쪽 "평가지표" 열은 비고용). 왼쪽 열에 "운영 역량 (35점)"
+    # 같은 소계 이름이 2개 이상이면 그 열이 대항목 열이다. "구분"(정량/정성 묶음) 열은 제외.
+    body = rows[h + 1:]
+    subtotals = lambda c: sum(1 for r in body if c < len(r) and _SUBTOTAL.match((r[c] or "").strip()))  # noqa: E731
+    if subtotals(item_col) == 0:
+        item_col = next((c for c in range(item_col) if c != group_col and subtotals(c) >= 2), item_col)
     detail_col = _find_col(header, _DETAIL_HEADERS, {pts_col, item_col} | ({group_col} - {None}))
     if detail_col is None:
         # 머리 칸이 병합돼("평가 항목" 이 두 칸 차지) 세부 열 머리가 빈칸인 표: 항목과 배점 사이 빈 머리 열을 세부로 본다.
@@ -73,6 +81,7 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
     penalty: list[str] = []
     total = None
     cur_item, cur_group = None, ""
+    pending = ""  # 배점이 다음 줄에 따로 적힌 세부("가격 경쟁력" / 빈칸 20)를 앞 세부 글자에 붙이려고 기억한다
     for row in rows[h + 1:]:
         cell = lambda i: (row[i] if i is not None and i < len(row) else "") or ""  # noqa: E731
         if any(_norm(c) in _TOTAL_WORDS for c in row[:max(item_col, group_col or 0) + 1]):
@@ -80,7 +89,7 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
             continue
         if _norm(cell(group_col)):
             cur_group = _norm(_SUBTOTAL.sub(r"\1", cell(group_col)))
-        if _norm(cell(item_col)) in _SKIP_WORDS:
+        if any(_norm(c) in _SKIP_WORDS for c in row):  # "소계" 는 어느 열에 있든 평가항목이 아니다
             continue
         if _norm(cell(item_col)):
             raw = cell(item_col)
@@ -99,11 +108,16 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
             group = cur_group + ("정량" if "정량" in raw else "정성" if "정성" in raw else "")
             items.setdefault(cur_item, {"subtotal": float(m.group(2)) if m else None,
                                         "details": [], "group": group})
+            pending = ""
+        text = re.sub(r"\s+", " ", cell(detail_col)).strip()
+        if text:
+            pending = text
         pm = _POINTS.match(cell(pts_col))
         pts = float(pm.group(1)) if pm else None
         if cur_item is None or pts is None:
             continue
-        items[cur_item]["details"].append((re.sub(r"\s+", " ", cell(detail_col)).strip(), pts))
+        items[cur_item]["details"].append((text or pending, pts))
+        pending = ""
 
     built = []
     for name, it in items.items():
@@ -114,6 +128,11 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
         method = "정량" if "정량" in it["group"] else "정성" if "정성" in it["group"] else ""
         built.append(Item(대항목=name, 배점=it["subtotal"] if it["subtotal"] is not None else pts_sum,
                           방식=method, 세부=details))
+    return _finish(built, total, bonus, penalty, file, where)
+
+
+def _finish(built: list[Item], total: float | None, bonus: list[str], penalty: list[str],
+            file: str, where: str) -> Rubric | None:
     if len(built) < 2:
         return None
     item_sum = sum(i.배점 for i in built)
@@ -124,6 +143,60 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
                     출처=Source(파일=file, 근거=f"표 인식(규칙) · {where}"))
     # 합이 안 맞으면 규칙이 표를 잘못 읽었을 수 있다. 확정하지 않고 LLM 에 넘긴다.
     return rubric if not validate_rubric(rubric) else None
+
+
+_NAMED_HEADERS = _ITEM_HEADERS + ("평가기준",)
+
+
+def _parse_named_points(rows: Rows, file: str, where: str) -> Rubric | None:
+    """배점 열이 없고 배점이 이름 괄호에만 있는 표: 첫 열 = 대항목 "기술성 (30)", 둘째 열 = 세부 "혁신성 (10)".
+
+    세부 배점은 둘째 열 괄호, 없으면 셋째 열(문항) 끝 괄호에서 읽는다. 척도 열(10/8/6, "상 (5)")은
+    세부 배점이 아니므로 보지 않는다. 대항목 이름에 배점이 없으면 세부 합을 쓴다.
+    """
+    h = next((i for i, r in enumerate(rows) if any(n in _norm(c) for c in r for n in _NAMED_HEADERS)), None)
+    if h is None:
+        return None
+    items: list[dict] = []
+    bonus: list[str] = []
+    penalty: list[str] = []
+    total = None
+    cur = None
+    for row in rows[h + 1:]:
+        cell = lambda i: (row[i] if i < len(row) else "") or ""  # noqa: E731
+        n0 = _norm(cell(0))
+        if n0 in _TOTAL_WORDS:
+            total = next((float(m.group(2)) for c in row[1:] if (m := _SUBTOTAL.match(c.strip()))), None)
+            continue
+        if n0 in _SKIP_WORDS:
+            continue
+        if n0:
+            if "가점" in n0 or "감점" in n0:
+                rest = " ".join(re.sub(r"\s+", " ", c).strip() for c in row[1:] if _norm(c))
+                (bonus if "가점" in n0 else penalty).append(f"{_clean_name(cell(0))}: {rest}" if rest else cell(0))
+                cur = None
+                continue
+            m = _SUBTOTAL.match(cell(0).strip())
+            cur = {"name": _clean_name(m.group(1) if m else cell(0)),
+                   "pts": float(m.group(2)) if m else None, "details": []}
+            items.append(cur)
+        if cur is None or not _norm(cell(1)):
+            continue
+        m1 = _SUBTOTAL.match(cell(1).strip())
+        m2 = _SUBTOTAL.match(cell(2).strip())
+        if m1:
+            name = _clean_name(m1.group(1)) or (_clean_name(m2.group(1)) if m2 else _clean_name(cell(2)))
+            cur["details"].append((name, float(m1.group(2))))
+        elif m2:
+            cur["details"].append((_clean_name(cell(1)), float(m2.group(2))))
+
+    built = []
+    for it in items:
+        if it["pts"] is None and not it["details"]:
+            continue  # "기본요건" 처럼 배점 없는 제목 줄
+        pts = it["pts"] if it["pts"] is not None else sum(p for _, p in it["details"])
+        built.append(Item(대항목=it["name"], 배점=pts, 세부=[Detail(내용=t, 배점=p) for t, p in it["details"]]))
+    return _finish(built, total, bonus, penalty, file, where)
 
 
 def _pdf_tables(path: Path) -> list[tuple[str, Rows]]:
@@ -192,10 +265,31 @@ def extract_tables(path: Path) -> list[tuple[str, Rows]]:
     return []
 
 
+def _header_key(rows: Rows) -> str:
+    return "".join(_norm(c) for c in rows[0]) if rows else ""
+
+
 def rule_rubrics(path: Path) -> list[Rubric]:
+    tables = extract_tables(path)
     out = []
-    for where, rows in extract_tables(path):
-        r = parse_rubric_table(rows, path.name, where)
-        if r is not None:
-            out.append(r)
+    i = 0
+    while i < len(tables):
+        # 쪽이 넘어가며 갈라진 표는 머리 줄이 같은 표로 이어진다. 합쳐서 먼저 읽고, 안 되면 하나씩 읽는다
+        # (같은 머리의 독립된 표 두 개는 합치면 200점이 되어 거절되므로 하나씩 경로로 간다).
+        j = i + 1
+        while j < len(tables) and _header_key(tables[j][1]) and _header_key(tables[j][1]) == _header_key(tables[i][1]):
+            j += 1
+        group = tables[i:j]
+        merged = None
+        if len(group) > 1:
+            rows = group[0][1] + [row for _, t in group[1:] for row in t[1:]]
+            merged = parse_rubric_table(rows, path.name, f"{group[0][0]}~{group[-1][0]}")
+        if merged is not None:
+            out.append(merged)
+        else:
+            for where, rows in group:
+                r = parse_rubric_table(rows, path.name, where)
+                if r is not None:
+                    out.append(r)
+        i = j
     return out
