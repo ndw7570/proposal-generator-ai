@@ -265,26 +265,27 @@ def make_check(tmp_path, kanana):
     return TestClient(app)
 
 
-def test_check_marks_suspicious_items_against_source_table(tmp_path):
+def test_check_all_rubrics_against_source_table(tmp_path):
     k = FakeKanana()
     c = make_check(tmp_path, k)
-    r = c.post(f"/api/notices/{PID}/check", params={"index": 0})
+    r = c.post(f"/api/notices/{PID}/check")
     assert r.status_code == 200
     body = r.json()
-    assert body["판정"] == "의심" and [x["의심"] for x in body["항목"]] == [False, True]
+    assert len(body["검토"]) == 1
+    ck = body["검토"][0]
+    assert ck["판정"] == "의심" and [x["의심"] for x in ck["항목"]] == [False, True]
     assert "기술성 | 60" in k.states[0] and isinstance(body["초"], float)
 
 
-def test_check_unavailable_without_kanana(tmp_path):
+def test_check_without_kanana_says_why(tmp_path):
     c = make_check(tmp_path, None)
-    assert c.get("/api/check-enabled").json() == {"사용": False}
-    assert c.post(f"/api/notices/{PID}/check", params={"index": 0}).status_code == 400
+    r = c.post(f"/api/notices/{PID}/check")
+    assert r.status_code == 400 and "KANANA_BASE_URL" in r.json()["detail"]
 
 
-def test_check_bad_index_is_404(tmp_path):
+def test_check_before_analyze_is_400(tmp_path):
     c = make_check(tmp_path, FakeKanana())
-    assert c.get("/api/check-enabled").json() == {"사용": True}
-    assert c.post(f"/api/notices/{PID}/check", params={"index": 3}).status_code == 404
+    assert c.post("/api/notices/PBLN_000000000000001/check").status_code == 400
 
 
 # ---- LLM 분석 모델 선택 ----

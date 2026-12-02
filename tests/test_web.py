@@ -118,8 +118,9 @@ def test_index_has_llm_button(tmp_path):
 
 def test_index_has_quick_check(tmp_path):
     r = _client(tmp_path).get("/")
-    assert "/api/check-enabled" in r.text and "ckbtn" in r.text
-    assert "quickCheck(id);" not in r.text  # 자동 실행 없이 버튼으로만
+    # 세 버튼은 카나나 연결과 상관없이 늘 같은 줄에 있다
+    for bid in ('id="b-analyze"', 'id="b-check"', 'id="b-llm"', 'id="run"', 'id="run-check"', 'id="run-llm"'):
+        assert bid in r.text, bid
 
 
 def test_upload_llm_analyze_model_must_be_in_llm_list(tmp_path):
@@ -137,3 +138,34 @@ def test_upload_llm_analyze_model_must_be_in_llm_list(tmp_path):
 def test_index_separates_llm_and_decision_model(tmp_path):
     r = _client(tmp_path).get("/")
     assert "llmmodel" in r.text and "결정모델" in r.text
+
+
+class FakeKananaAll:
+    def __init__(self):
+        self.states = []
+
+    def decide(self, state, questions):
+        self.states.append(state)
+        return {k: {"type": "noul", "noul": 0.9} for k in questions}
+
+
+def test_upload_check_reads_uploaded_source(tmp_path):
+    from test_tables import _hwpx_with_table
+    f = tmp_path / "src.hwpx"
+    _hwpx_with_table(f, [(0, 0, "평가항목", 1), (0, 1, "배점", 1),
+                         (1, 0, "기술성", 1), (1, 1, "60", 1), (2, 0, "사업성", 1), (2, 1, "40", 1)])
+    k = FakeKananaAll()
+    c = _client(tmp_path, kanana_client=k)
+    files = [("files", ("공고문.hwpx", f.read_bytes(), "application/octet-stream"))]
+    rep = c.post("/api/analyze", files=files).json()  # 규칙
+    assert len(rep["결과"]) == 1
+    r = c.post("/api/check", files=files, data={"report": json.dumps(rep, ensure_ascii=False)})
+    assert r.status_code == 200 and r.json()["검토"][0]["판정"] == "확인"
+    assert "기술성 | 60" in k.states[0]
+
+
+def test_upload_check_without_kanana_is_400(tmp_path):
+    c = _client(tmp_path, kanana_client=None)
+    files = [("files", ("a.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
+    r = c.post("/api/check", files=files, data={"report": json.dumps({"파일들": [], "결과": []})})
+    assert r.status_code == 400

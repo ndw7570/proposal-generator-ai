@@ -3,13 +3,14 @@
 실행: python -m uvicorn notice_analyzer.web:app --host 127.0.0.1 --port 8015
 """
 
+import json
 import mimetypes
 import tempfile
 import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
 from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
@@ -191,39 +192,76 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         rv = review_rubric(review_client(model), rubric, source)
         return rv.model_dump() | {"모델": model, "초": round(time.time() - t0, 1)}
 
-    @app.get("/api/check-enabled")
-    def check_enabled() -> dict:
-        return {"사용": kanana_client is not None}
-
     @app.post("/api/notices/{notice_id}/check")
-    def check(notice_id: str, index: int) -> dict:
+    def check(notice_id: str) -> dict:
         check_id(notice_id)
-        if kanana_client is None:
-            raise HTTPException(400, ".env 에 KANANA_BASE_URL 이 없어 [검토](결정모델)를 쓸 수 없습니다")
-        rubric, source = rubric_source(notice_id, index)
+        need_kanana()
+        result = store.load_result(notice_id)
+        if not result or not result["결과"]:
+            raise HTTPException(400, "검토할 채점표가 없습니다. 먼저 [채점표 분석하기]를 눌러 주세요")
+        rubrics = [Rubric.model_validate(x["채점표"]) for x in result["결과"]]
         t0 = time.time()
-        ck = check_rubric(kanana_client, rubric, source)
-        return ck.model_dump() | {"초": round(time.time() - t0, 1)}
+        try:
+            with store.lock(notice_id):
+                with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+                    checks = check_rubrics(rubrics, store.files(notice_id), Path(tmp))
+        except StoreBusy as e:
+            raise HTTPException(409, str(e))
+        return {"검토": checks, "초": round(time.time() - t0, 1)}
+
+    @app.post("/api/check")
+    def check_upload(files: list[UploadFile], report: str = Form(...)) -> dict:
+        # 직접 올린 파일은 서버에 남지 않으므로, 분석 결과와 파일을 다시 받아 원문을 읽는다.
+        need_kanana()
+        try:
+            rubrics = [Rubric.model_validate(x["채점표"]) for x in json.loads(report)["결과"]]
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(400, "분석 결과(JSON)를 읽지 못했습니다")
+        if not rubrics:
+            raise HTTPException(400, "검토할 채점표가 없습니다. 먼저 [채점표 분석하기]를 눌러 주세요")
+        t0 = time.time()
+        with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+            saved = save_uploads(files, Path(tmp))
+            checks = check_rubrics(rubrics, saved, Path(tmp) / "work")
+        return {"검토": checks, "초": round(time.time() - t0, 1)}
+
+    def save_uploads(files: list[UploadFile], tmp: Path) -> list[Path]:
+        up = Path(tmp) / "upload"
+        up.mkdir()
+        saved, remaining = [], max_bytes
+        for i, f in enumerate(files):
+            name = Path((f.filename or "upload").replace("\\", "/")).name or "upload"
+            # 다른 폴더에서 받은 같은 이름 파일(공고문.hwp 등)이 서로 덮어쓰지 않게 순번 폴더에 둔다.
+            slot = up / f"{i:03d}"
+            slot.mkdir()
+            path = slot / name
+            try:
+                remaining -= _copy_limited(f.file, path, remaining)
+            except OverflowError:
+                raise HTTPException(413, f"업로드 합계가 {max_bytes // (1024 * 1024)}MB 를 넘습니다")
+            saved.append(path)
+        return saved
+
+    def check_rubrics(rubrics: list[Rubric], files: list[Path], tmp: Path) -> list[dict]:
+        """[검토]: 채점표마다 출처 원문을 다시 읽어 결정모델(카나나)에 묻는다."""
+        unpacked = unpack_uploads(files, tmp)  # 출처 파일이 zip 안에 있었을 수 있다
+        out = []
+        for r in rubrics:
+            path = next((f for f in unpacked if f.name == r.출처.파일), None)
+            source = source_text(path, r.출처.근거) if path else ""
+            out.append(check_rubric(kanana_client, r, source).model_dump())
+        return out
+
+    def need_kanana() -> None:
+        if kanana_client is None:
+            raise HTTPException(400, "결정모델(카나나)이 연결되지 않았습니다. .env 에 KANANA_BASE_URL 을 넣어 주세요")
 
     @app.post("/api/analyze")
     def analyze(files: list[UploadFile], mode: Literal["rule", "llm"] = "rule", model: str | None = None) -> dict:
         llm = llm_for(mode, model)
         # 직접 올린 파일은 요청이 끝나면 지운다.
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
-            up = Path(tmp) / "upload"
-            up.mkdir()
-            saved, remaining = [], max_bytes
-            for i, f in enumerate(files):
-                name = Path((f.filename or "upload").replace("\\", "/")).name or "upload"
-                # 다른 폴더에서 받은 같은 이름 파일(공고문.hwp 등)이 서로 덮어쓰지 않게 순번 폴더에 둔다.
-                slot = up / f"{i:03d}"
-                slot.mkdir()
-                path = slot / name
-                try:
-                    remaining -= _copy_limited(f.file, path, remaining)
-                except OverflowError:
-                    raise HTTPException(413, f"업로드 합계가 {max_bytes // (1024 * 1024)}MB 를 넘습니다")
-                saved.append(path)
+            saved = save_uploads(files, Path(tmp))
             report = analyze_files(saved, llm, Path(tmp) / "work", mode=mode)
             return report.model_dump()
 
