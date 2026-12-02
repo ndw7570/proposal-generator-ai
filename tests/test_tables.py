@@ -330,3 +330,24 @@ def test_scale_rows_below_detail_in_points_table():
 
 def test_tables_without_scale_have_empty_scale():
     assert all(d.척도 == "" for it in parse_rubric_table(INCHEON, "m.pdf", "6쪽").항목 for d in it.세부)
+
+
+def test_sentence_in_blank_header_column_is_not_scale():
+    # 리뷰 재현: "평가내용" 머리가 지표·착안사항 두 칸을 덮는 표. 착안사항 문장은 척도가 아니다.
+    rows = [["평가항목", "평가내용", "", "배점"],
+            ["기술성 (50점)", "독창성", "기존 제품 대비 차별성과 독창성이 우수한가", "30"],
+            ["", "완성도", "", "20"],
+            ["사업성 (50점)", "시장성", "", "50"]]
+    r = parse_rubric_table(rows, "a.hwp", "1쪽")
+    assert r.항목[0].세부[0].척도 == ""
+
+
+def test_scale_after_bonus_row_not_attached_to_previous_detail():
+    # 리뷰 재현: 가점 줄 뒤의 칸이 앞 세부(시장성)의 척도로 붙으면 안 된다.
+    rows = [["평가항목", "세부", "", "배점"],
+            ["기술성 (50점)", "혁신성", "상 50", "50"],
+            ["사업성 (50점)", "시장성", "상 50", "50"],
+            ["가점", "", "", "5"],
+            ["", "", "여성기업 2", ""]]
+    r = parse_rubric_table(rows, "a.hwp", "1쪽")
+    assert r.항목[1].세부[0].척도 == "상 50"

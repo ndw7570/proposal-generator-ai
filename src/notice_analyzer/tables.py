@@ -117,6 +117,7 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
                 text = f"{label}: 최대 {float(pm.group(1)):g}점" if pm else label
                 (bonus if "가점" in _norm(raw) else penalty).append(text)
                 cur_item = None
+                scale = []  # 가점 줄 뒤 칸이 앞 세부 척도에 붙지 않게
                 continue
             m = _SUBTOTAL.match(raw.strip())
             cur_item = _clean_name(m.group(1) if m else raw)
@@ -130,8 +131,9 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
         if text:
             pending = text
             scale = []
-        piece = " ".join(_ws(cell(i)) for i in scale_cols if _ws(cell(i)))
-        if piece:
+        # 한 줄의 척도 칸("우수" | "20")을 이은 뒤 거른다. 착안사항 같은 문장 칸은 척도가 아니다.
+        piece = _scale_piece(" ".join(cell(i) for i in scale_cols))
+        if piece and cur_item is not None:
             scale.append(piece)  # 목록을 세부와 공유하므로 아래 줄 조각도 같은 세부에 붙는다
         pm = _POINTS.match(cell(pts_col))
         pts = float(pm.group(1)) if pm else None
@@ -145,7 +147,9 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
         if not it["details"]:
             continue
         pts_sum = sum(p for _, p, _ in it["details"])
-        details = [Detail(내용=t, 배점=p, 척도="/".join(sc)) for t, p, sc in it["details"]]             if detail_col is not None else []
+        details = []
+        if detail_col is not None:
+            details = [Detail(내용=t, 배점=p, 척도="/".join(sc)) for t, p, sc in it["details"]]
         method = "정량" if "정량" in it["group"] else "정성" if "정성" in it["group"] else ""
         built.append(Item(대항목=name, 배점=it["subtotal"] if it["subtotal"] is not None else pts_sum,
                           방식=method, 세부=details))
