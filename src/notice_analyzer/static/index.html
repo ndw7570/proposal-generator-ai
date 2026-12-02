@@ -113,6 +113,8 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (v) => (v === null || v === undefined ? "-" : v);
+  // 분량비율(0~1) → "%". 이 칸이 생기기 전에 저장된 결과는 값이 없어 "-" 로 보인다.
+  function pct(v) { return v === null || v === undefined ? "-" : Math.round(v * 100) + "%"; }
 
   async function api(url, opts) {
     const r = await fetch(url, opts);
@@ -138,9 +140,12 @@
     rep["결과"].forEach((res) => {
       const r = res["채점표"];
       const items = r["항목"].map((it) => {
-        const subs = it["세부"].map((d) => `<tr class="sub"><td>${esc(d["내용"])}</td><td class="num">${num(d["배점"])}</td></tr>`).join("");
+        const subs = it["세부"].map((d) => {
+          const scale = d["척도"] ? ` <span class="tag">${esc(d["척도"])}</span>` : "";
+          return `<tr class="sub"><td>${esc(d["내용"])}${scale}</td><td></td><td class="num">${esc(num(d["배점"]))}</td><td class="num">${esc(pct(d["분량비율"]))}</td></tr>`;
+        }).join("");
         const way = it["방식"] ? ` <span class="tag">${esc(it["방식"])}</span>` : "";
-        return `<tr class="big"><td>${esc(it["대항목"])}${way}</td><td class="num">${num(it["배점"])}</td></tr>${subs}`;
+        return `<tr class="big"><td>${esc(it["대항목"])}${way}</td><td>${esc(it["표준분류"] || "")}</td><td class="num">${esc(num(it["배점"]))}</td><td class="num">${esc(pct(it["분량비율"]))}</td></tr>${subs}`;
       }).join("");
       const warns = res["경고"].map((w) => `<div class="warn">⚠ ${esc(w)} - 원문과 대조해 주세요</div>`).join("");
       const extra = [["척도", r["척도"]], ["정량기준", r["정량기준"].join(" / ")], ["가점", r["가점"].join(" / ")], ["감점", r["감점"].join(" / ")]]
@@ -149,7 +154,7 @@
         <h3><span class="tag">${esc(TYPE[r["유형"]] || r["유형"])}</span>${esc(r["출처"]["파일"])}</h3>
         <p class="meta">평가단계 ${esc(r["평가단계"] || "-")} · 총점 ${num(r["총점"])}</p>
         ${warns}
-        ${items ? `<table><tr><th>평가항목</th><th class="num">배점</th></tr>${items}</table>` : `<p class="empty">항목 표 없음</p>`}
+        ${items ? `<table><tr><th>평가항목</th><th title="표준분류(보조 표시) - 목차는 평가항목 이름을 그대로 씁니다">분류</th><th class="num">배점</th><th class="num" title="배점 비중 = 권장 분량 비율">분량</th></tr>${items}</table>` : `<p class="empty">항목 표 없음</p>`}
         ${extra}
         <details><summary>근거 원문</summary><pre>${esc(r["출처"]["근거"])}</pre></details>
       </section>`;

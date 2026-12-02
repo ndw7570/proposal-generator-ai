@@ -69,7 +69,7 @@ def main(n: int, seed: int) -> None:
         for k, rr in enumerate(rep.결과, 1):
             r = rr.채점표
             for it in r.항목:
-                rows_item.append([nt.공고ID, nt.공고명, k, r.유형, r.총점, it.대항목, it.배점, it.방식, len(it.세부),
+                rows_item.append([nt.공고ID, nt.공고명, k, r.유형, r.총점, it.대항목, it.배점, it.방식, it.표준분류, it.분량비율, len(it.세부),
                                   "; ".join(d.내용[:40] for d in it.세부), "; ".join(r.가점), "; ".join(r.감점),
                                   r.출처.파일, r.출처.근거, "; ".join(rr.경고)])
         for f in rep.파일들:
@@ -88,7 +88,7 @@ def main(n: int, seed: int) -> None:
     sheets = [
         ("공고별", ["공고ID", "공고명", "대분류", "소관기관", "파일수", "다운실패", "판정", "채점표수", "유형", "총점",
                   "대항목(배점)", "초"], rows_notice),
-        ("대항목", ["공고ID", "공고명", "표번호", "유형", "총점", "대항목", "배점", "방식", "세부수", "세부(앞 40자)",
+        ("대항목", ["공고ID", "공고명", "표번호", "유형", "총점", "대항목", "배점", "방식", "표준분류", "분량비율", "세부수", "세부(앞 40자)",
                   "가점", "감점", "파일", "근거", "경고"], rows_item),
         ("파일", ["공고ID", "파일", "상태", "후보수"], rows_file),
     ]

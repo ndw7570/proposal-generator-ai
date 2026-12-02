@@ -98,3 +98,9 @@ def test_index_has_notice_flow(tmp_path):
     text = _client(tmp_path).get("/").text
     for label in ("공고 목록", "가져오기", "채점표 분석하기", "직접 올리기"):
         assert label in text, label
+
+
+def test_index_shows_category_and_share_columns(tmp_path):
+    r = _client(tmp_path).get("/")
+    assert "분량" in r.text and "표준분류" in r.text
+    assert "function pct(" in r.text  # 예전 결과(분량비율 없음)는 "-" 로 보인다
