@@ -150,3 +150,12 @@ def test_null_content_marks_failed():
     c = OpenAICompatClient("http://l/v1", "m", transport=httpx.MockTransport(handler))
     r = analyze_candidate(c, CAND)
     assert r.유형 == "판정실패"
+
+
+def test_evidence_is_candidate_text_not_llm_copy():
+    # LLM 에게 원문 300자를 다시 쓰게 하면 답이 길어져 느리다. 근거는 우리가 가진 후보 원문으로 채운다.
+    from notice_analyzer.llm import SYSTEM_PROMPT
+    long = Candidate(file="a.hwp", start=0, text="평가항목 " + "가" * 500, score=3)
+    r = analyze_candidate(FakeClient('{"유형":"D"}'), long)
+    assert r.출처.근거 == long.text[:300]
+    assert "근거" not in SYSTEM_PROMPT

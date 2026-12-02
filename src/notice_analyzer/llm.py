@@ -22,17 +22,16 @@ SYSTEM_PROMPT = """너는 한국 정부지원사업 공고문에서 채점 기�
 
 A·B 이면 항목 구조를 채운다. C·D·E 이면 항목은 빈 목록으로 둔다.
 원문에 없는 배점을 지어내지 마라. 모르면 null.
-근거에는 판단의 바탕이 된 원문을 300자 이내로 그대로 옮긴다.
 
 JSON 한 개만 출력한다. 설명 문장, 마크다운 금지. 형식:
 {"유형":"A","평가단계":"서면","총점":100,
  "항목":[{"대항목":"스마트공장 구축 필요성","배점":30,"방식":"정성",
           "세부":[{"내용":"제조공정 보유 또는 운영 계획","배점":15}]}],
  "척도":"매우우수10/우수8/보통6/미흡4/매우미흡2",
- "정량기준":[],"가점":[],"감점":[],
- "출처":{"근거":"원문 일부"}}"""
+ "정량기준":[],"가점":[],"감점":[]}"""
 
 _FAILED_EXCERPT = 200
+_EVIDENCE_CHARS = 300
 
 
 class LLMClient(Protocol):
@@ -99,8 +98,8 @@ def analyze_candidate(client: LLMClient, cand: Candidate) -> Rubric:
         return Rubric(유형="판정실패", 출처=Source(파일=cand.file, 근거=f"LLM 호출 실패: {type(e).__name__}"))
     try:
         data = parse_json_reply(reply)
-        source = data.get("출처") if isinstance(data.get("출처"), dict) else {}
-        data["출처"] = {"파일": cand.file, "근거": str(source.get("근거", ""))}
+        # 근거는 LLM 에게 받아 쓰게 하지 않는다(답이 길어져 느려짐). 보낸 후보 원문 앞부분으로 채운다.
+        data["출처"] = {"파일": cand.file, "근거": cand.text[:_EVIDENCE_CHARS]}
         return Rubric.model_validate(data)
     except (ValueError, ValidationError, json.JSONDecodeError, AttributeError):
         # 한 구간의 판정 실패가 전체 분석을 멈추지 않게, 원 답 일부를 남겨 둔다.
