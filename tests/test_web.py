@@ -104,3 +104,8 @@ def test_index_shows_category_and_share_columns(tmp_path):
     r = _client(tmp_path).get("/")
     assert "분량" in r.text and "표준분류" in r.text
     assert "function pct(" in r.text  # 예전 결과(분량비율 없음)는 "-" 로 보인다
+
+
+def test_index_has_review_button(tmp_path):
+    r = _client(tmp_path).get("/")
+    assert "AI 검토" in r.text and "/api/review-models" in r.text

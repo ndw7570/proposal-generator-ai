@@ -166,3 +166,61 @@ def test_file_route_rejects_unknown_and_traversal(tmp_path):
     assert c.get(f"/api/notices/{PID}/files/없는파일.pdf").status_code == 404
     assert c.get(f"/api/notices/{PID}/files/..%2Fmeta.json").status_code == 404
     assert c.get("/api/notices/abc/files/a.pdf").status_code == 400
+
+
+# ---- AI 검토 ----
+
+class FakeReviewer:
+    def __init__(self):
+        self.users, self.models = [], []
+
+    def factory(self, model):
+        self.models.append(model)
+        outer = self
+
+        class C:
+            def complete(self, system, user):
+                outer.users.append(user)
+                return '{"판정":"일치","문제":[]}'
+        return C()
+
+
+def make_review(tmp_path):
+    from test_tables import _hwpx_with_table
+    store = NoticeStore(tmp_path / "data")
+    files = tmp_path / "data" / "notices" / PID / "files"
+    files.mkdir(parents=True)
+    _hwpx_with_table(files / "공고문.hwpx", [(0, 0, "평가항목", 1), (0, 1, "배점", 1),
+                                           (1, 0, "기술성", 1), (1, 1, "60", 1), (2, 0, "사업성", 1), (2, 1, "40", 1)])
+    store.save_result(PID, {"파일들": [], "결과": [{"경고": [], "채점표": {
+        "유형": "A", "총점": 100, "항목": [{"대항목": "기술성", "배점": 60}, {"대항목": "사업성", "배점": 40}],
+        "출처": {"파일": "공고문.hwpx", "근거": "표 인식(규칙) · 표1"}}}]})
+    rv = FakeReviewer()
+    app = create_app(client=FakeLLM(), tmp_root=tmp_path, bizinfo=FakeBizinfo(), store=store,
+                     review_client=rv.factory, review_models=["m-big", "m-small"])
+    return TestClient(app), rv
+
+
+def test_review_models_listed(tmp_path):
+    c, _ = make_review(tmp_path)
+    assert c.get("/api/review-models").json() == {"모델": ["m-big", "m-small"]}
+
+
+def test_review_saved_rubric_against_source_table(tmp_path):
+    c, rv = make_review(tmp_path)
+    r = c.post(f"/api/notices/{PID}/review", params={"index": 0, "model": "m-small"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["판정"] == "일치" and body["모델"] == "m-small" and isinstance(body["초"], float)
+    assert rv.models == ["m-small"] and "기술성 | 60" in rv.users[0]
+
+
+def test_review_rejects_unknown_model_and_bad_index(tmp_path):
+    c, _ = make_review(tmp_path)
+    assert c.post(f"/api/notices/{PID}/review", params={"index": 0, "model": "evil"}).status_code == 400
+    assert c.post(f"/api/notices/{PID}/review", params={"index": 5, "model": "m-big"}).status_code == 404
+
+
+def test_review_without_result_is_400(tmp_path):
+    c, _ = make_review(tmp_path)
+    assert c.post("/api/notices/PBLN_000000000000001/review", params={"index": 0, "model": "m-big"}).status_code == 400

@@ -1,7 +1,7 @@
 """설정: .env(키=값)를 읽고, 같은 이름의 환경변수가 있으면 그쪽이 이긴다."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +36,7 @@ class Settings:
     bizinfo_api_key: str = ""
     data_dir: Path = REPO_ROOT / "data"
     kordoc_cli: str = ""
+    llm_review_models: list[str] = field(default_factory=list)  # [AI 검토] 에서 고를 모델(비면 LLM_MODEL)
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
@@ -53,4 +54,6 @@ class Settings:
             bizinfo_api_key=get("BIZINFO_API_KEY"),
             data_dir=Path(get("DATA_DIR") or REPO_ROOT / "data"),
             kordoc_cli=get("KORDOC_CLI") or _vendor_kordoc(),
+            llm_review_models=[m.strip() for m in get("LLM_REVIEW_MODELS").split(",") if m.strip()]
+            or ([get("LLM_MODEL")] if get("LLM_MODEL") else []),
         )

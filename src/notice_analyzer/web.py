@@ -15,6 +15,9 @@ from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
 from .config import Settings
 from .llm import LLMClient, OpenAICompatClient
 from .pipeline import analyze_files
+from .review import reasoning_for, review_rubric, source_text
+from .rubric import Rubric
+from .unpack import unpack_uploads
 from .store import NoticeStore, StoreBusy, valid_id
 
 MAX_BYTES = 50 * 1024 * 1024
@@ -41,8 +44,15 @@ class _MissingKey:
 
 
 def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
-               max_bytes: int = MAX_BYTES, bizinfo=None, store: NoticeStore | None = None) -> FastAPI:
+               max_bytes: int = MAX_BYTES, bizinfo=None, store: NoticeStore | None = None,
+               review_client=None, review_models: list[str] | None = None) -> FastAPI:
     settings = Settings.load()
+    if review_models is None:
+        review_models = settings.llm_review_models
+    if review_client is None:
+        def review_client(model: str) -> LLMClient:
+            return OpenAICompatClient(settings.llm_base_url, model, settings.llm_api_key, settings.llm_timeout,
+                                      reasoning_effort=reasoning_for(model, settings.llm_reasoning_effort))
     if client is None:
         client = OpenAICompatClient(settings.llm_base_url, settings.llm_model,
                                     settings.llm_api_key, settings.llm_timeout,
@@ -132,6 +142,35 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         except StoreBusy as e:
             raise HTTPException(409, str(e))
         return report
+
+    @app.get("/api/review-models")
+    def list_review_models() -> dict:
+        return {"모델": review_models}
+
+    @app.post("/api/notices/{notice_id}/review")
+    def review(notice_id: str, index: int, model: str) -> dict:
+        check_id(notice_id)
+        # 모델 이름을 그대로 서버로 넘기므로 설정에 적힌 것만 받는다.
+        if model not in review_models:
+            raise HTTPException(400, "검토 모델 목록에 없는 모델입니다")
+        result = store.load_result(notice_id)
+        if not result:
+            raise HTTPException(400, "분석 결과가 없습니다. 먼저 [채점표 분석하기]를 눌러 주세요")
+        if not 0 <= index < len(result["결과"]):
+            raise HTTPException(404, "없는 채점표입니다")
+        rubric = Rubric.model_validate(result["결과"][index]["채점표"])
+        try:
+            with store.lock(notice_id):
+                with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+                    # 출처 파일이 zip 안에 있었을 수 있어 분석 때처럼 풀어서 같은 이름을 찾는다.
+                    files = unpack_uploads(store.files(notice_id), Path(tmp))
+                    path = next((f for f in files if f.name == rubric.출처.파일), None)
+                    source = source_text(path, rubric.출처.근거) if path else ""
+        except StoreBusy as e:
+            raise HTTPException(409, str(e))
+        t0 = time.time()
+        rv = review_rubric(review_client(model), rubric, source)
+        return rv.model_dump() | {"모델": model, "초": round(time.time() - t0, 1)}
 
     @app.post("/api/analyze")
     def analyze(files: list[UploadFile]) -> dict:
