@@ -26,6 +26,7 @@ _SKIP_WORDS = {"소계"}
 _SUBTOTAL = re.compile(r"^(.*?)\s*\(\s*(\d+(?:\.\d+)?)\s*점?\s*(?:[,·][^)]*)?\)\s*$", re.S)
 
 Rows = list[list[str]]
+_MAX_SCALE_CELL = 20  # 척도 칸은 짧다("우수 20", "상 (5)"). 긴 칸은 문항·설명이다.
 
 
 def _norm(s: str | None) -> str:
@@ -45,6 +46,18 @@ def _clean_name(s: str) -> str:
     if k >= 2:
         s = " ".join(["".join(tokens[:k])] + tokens[k:])
     return s
+
+
+def _ws(s: str | None) -> str:
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
+def _scale_piece(cell: str) -> str:
+    """척도 칸이면 글자, 아니면 "". 체크박스(□)는 떼고 본다."""
+    c = _ws((cell or "").replace("□", ""))
+    if not c or len(c) > _MAX_SCALE_CELL or not re.search(r"\d", c) or re.match(r"^\d+\.", c):
+        return ""
+    return c
 
 
 def _find_col(header: list[str], names: tuple[str, ...], exclude: set[int]) -> int | None:
@@ -75,6 +88,8 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
     if detail_col is None:
         # 머리 칸이 병합돼("평가 항목" 이 두 칸 차지) 세부 열 머리가 빈칸인 표: 항목과 배점 사이 빈 머리 열을 세부로 본다.
         detail_col = next((i for i in range(item_col + 1, pts_col) if not _norm(header[i])), None)
+    # 세부와 배점 사이 머리가 빈 열 = 척도 열(북구: "우수 | 20"). 척도는 세부 아래 줄로 이어진다.
+    scale_cols = [i for i in range(detail_col + 1, pts_col) if not _norm(header[i])] if detail_col is not None else []
 
     items: dict[str, dict] = {}
     bonus: list[str] = []
@@ -82,6 +97,7 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
     total = None
     cur_item, cur_group = None, ""
     pending = ""  # 배점이 다음 줄에 따로 적힌 세부("가격 경쟁력" / 빈칸 20)를 앞 세부 글자에 붙이려고 기억한다
+    scale: list[str] = []  # 지금 세부의 척도 조각. 세부 글자가 새로 나오면 새 목록
     for row in rows[h + 1:]:
         cell = lambda i: (row[i] if i is not None and i < len(row) else "") or ""  # noqa: E731
         if any(_norm(c) in _TOTAL_WORDS for c in row[:max(item_col, group_col or 0) + 1]):
@@ -109,22 +125,27 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
             items.setdefault(cur_item, {"subtotal": float(m.group(2)) if m else None,
                                         "details": [], "group": group})
             pending = ""
+            scale = []
         text = re.sub(r"\s+", " ", cell(detail_col)).strip()
         if text:
             pending = text
+            scale = []
+        piece = " ".join(_ws(cell(i)) for i in scale_cols if _ws(cell(i)))
+        if piece:
+            scale.append(piece)  # 목록을 세부와 공유하므로 아래 줄 조각도 같은 세부에 붙는다
         pm = _POINTS.match(cell(pts_col))
         pts = float(pm.group(1)) if pm else None
         if cur_item is None or pts is None:
             continue
-        items[cur_item]["details"].append((text or pending, pts))
+        items[cur_item]["details"].append((text or pending, pts, scale))
         pending = ""
 
     built = []
     for name, it in items.items():
         if not it["details"]:
             continue
-        pts_sum = sum(p for _, p in it["details"])
-        details = [Detail(내용=t, 배점=p) for t, p in it["details"]] if detail_col is not None else []
+        pts_sum = sum(p for _, p, _ in it["details"])
+        details = [Detail(내용=t, 배점=p, 척도="/".join(sc)) for t, p, sc in it["details"]]             if detail_col is not None else []
         method = "정량" if "정량" in it["group"] else "정성" if "정성" in it["group"] else ""
         built.append(Item(대항목=name, 배점=it["subtotal"] if it["subtotal"] is not None else pts_sum,
                           방식=method, 세부=details))
@@ -184,18 +205,21 @@ def _parse_named_points(rows: Rows, file: str, where: str) -> Rubric | None:
             continue
         m1 = _SUBTOTAL.match(cell(1).strip())
         m2 = _SUBTOTAL.match(cell(2).strip())
+        # 척도는 문항 칸(셋째 칸) 뒤에 같은 줄로 펼쳐진다("10 | 8 | 6", "상 (5) | 중 (3)").
+        sc = "/".join(x for c in row[3:] if (x := _scale_piece(c)))
         if m1:
             name = _clean_name(m1.group(1)) or (_clean_name(m2.group(1)) if m2 else _clean_name(cell(2)))
-            cur["details"].append((name, float(m1.group(2))))
+            cur["details"].append((name, float(m1.group(2)), sc))
         elif m2:
-            cur["details"].append((_clean_name(cell(1)), float(m2.group(2))))
+            cur["details"].append((_clean_name(cell(1)), float(m2.group(2)), sc))
 
     built = []
     for it in items:
         if it["pts"] is None and not it["details"]:
             continue  # "기본요건" 처럼 배점 없는 제목 줄
-        pts = it["pts"] if it["pts"] is not None else sum(p for _, p in it["details"])
-        built.append(Item(대항목=it["name"], 배점=pts, 세부=[Detail(내용=t, 배점=p) for t, p in it["details"]]))
+        pts = it["pts"] if it["pts"] is not None else sum(p for _, p, _ in it["details"])
+        built.append(Item(대항목=it["name"], 배점=pts,
+                          세부=[Detail(내용=t, 배점=p, 척도=sc) for t, p, sc in it["details"]]))
     return _finish(built, total, bonus, penalty, file, where)
 
 
