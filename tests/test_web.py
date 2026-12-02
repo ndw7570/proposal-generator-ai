@@ -36,7 +36,7 @@ def test_index_served(tmp_path):
 
 def test_analyze_endpoint(tmp_path):
     files = [("files", ("공고문.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
-    r = _client(tmp_path).post("/api/analyze", files=files)
+    r = _client(tmp_path).post("/api/analyze?mode=llm", files=files)
     assert r.status_code == 200
     body = r.json()
     assert body["결과"][0]["채점표"]["유형"] == "A"
@@ -51,7 +51,7 @@ def test_upload_saved_under_temp_and_cleaned(tmp_path):
 
 def test_path_in_filename_stripped(tmp_path):
     files = [("files", ("../../evil.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
-    r = _client(tmp_path).post("/api/analyze", files=files)
+    r = _client(tmp_path).post("/api/analyze?mode=llm", files=files)
     assert r.json()["파일들"][0]["파일"] == "evil.hwpx"
     assert not (tmp_path.parent / "evil.hwpx").exists()
 
@@ -73,7 +73,7 @@ def test_health_reports_model(tmp_path, monkeypatch):
 def test_same_name_uploads_both_analyzed(tmp_path):
     files = [("files", ("same.hwpx", _hwpx_bytes(TABLE), "application/octet-stream")),
              ("files", ("same.hwpx", _hwpx_bytes("선착순 모집"), "application/octet-stream"))]
-    body = _client(tmp_path).post("/api/analyze", files=files).json()
+    body = _client(tmp_path).post("/api/analyze?mode=llm", files=files).json()
     assert sorted(f["상태"] for f in body["파일들"]) == ["ok · 판정 A", "ok · 후보 없음"]
 
 
@@ -109,3 +109,8 @@ def test_index_shows_category_and_share_columns(tmp_path):
 def test_index_has_review_button(tmp_path):
     r = _client(tmp_path).get("/")
     assert "AI 검토" in r.text and "/api/review-models" in r.text
+
+
+def test_index_has_llm_button(tmp_path):
+    r = _client(tmp_path).get("/")
+    assert "LLM 분석" in r.text and "mode=llm" in r.text

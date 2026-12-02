@@ -114,7 +114,7 @@ def test_analyze_before_fetch_400(tmp_path):
 def test_analyze_after_fetch_and_cached_result(tmp_path):
     c, _, _ = make(tmp_path)
     c.post(f"/api/notices/{PID}/fetch")
-    body = c.post(f"/api/notices/{PID}/analyze").json()
+    body = c.post(f"/api/notices/{PID}/analyze", params={"mode": "llm"}).json()
     assert body["결과"][0]["채점표"]["유형"] == "A"
     detail = c.get(f"/api/notices/{PID}").json()
     assert detail["공고"]["공고명"] == "AX 기술개발"
@@ -224,3 +224,18 @@ def test_review_rejects_unknown_model_and_bad_index(tmp_path):
 def test_review_without_result_is_400(tmp_path):
     c, _ = make_review(tmp_path)
     assert c.post("/api/notices/PBLN_000000000000001/review", params={"index": 0, "model": "m-big"}).status_code == 400
+
+
+def test_analyze_default_is_rule_only(tmp_path):
+    c, _, _ = make(tmp_path)
+    c.post(f"/api/notices/{PID}/fetch")
+    FakeLLM.calls = 0
+    body = c.post(f"/api/notices/{PID}/analyze").json()
+    assert FakeLLM.calls == 0 and body["결과"] == []
+    assert body["파일들"][0]["상태"] == "ok · 표 인식 없음"
+
+
+def test_analyze_bad_mode_rejected(tmp_path):
+    c, _, _ = make(tmp_path)
+    c.post(f"/api/notices/{PID}/fetch")
+    assert c.post(f"/api/notices/{PID}/analyze", params={"mode": "x"}).status_code == 422

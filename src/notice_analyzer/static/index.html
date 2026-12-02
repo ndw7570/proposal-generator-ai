@@ -100,6 +100,7 @@
       <p id="picked" class="msg"></p>
       <div class="bar">
         <button id="run" class="act" disabled>채점표 분석하기</button>
+        <button id="run-llm" class="act sub" disabled title="표 인식이 못 읽은 공고용. 로컬 LLM 이라 수 분 걸립니다">LLM 분석</button>
         <button id="dl" class="act sub" disabled>JSON 내려받기</button>
         <span id="umsg" class="msg"></span>
       </div>
@@ -232,6 +233,7 @@
       <div class="bar">
         <button id="b-fetch" class="act">${saved.length ? "다시 가져오기" : "가져오기"}</button>
         <button id="b-analyze" class="act" ${saved.length ? "" : "disabled"}>채점표 분석하기</button>
+        <button id="b-llm" class="act sub" ${saved.length ? "" : "disabled"} title="표 인식이 못 읽은 공고용. 로컬 LLM 이라 수 분 걸립니다">LLM 분석</button>
         <button id="b-dl" class="act sub" ${d["결과"] ? "" : "disabled"}>JSON 내려받기</button>
       </div>
       <p id="dmsg" class="msg">${saved.length ? "" : "가져오기를 누르면 공고문과 첨부를 자동으로 저장합니다."}</p>
@@ -242,8 +244,10 @@
       const fail = r["실패"].length ? ` · 실패 ${r["실패"].map((x) => `${x[0]}(${x[1]})`).join(", ")}` : "";
       return `저장 완료: ${r["저장"].join(", ") || "없음"}${fail}`;
     }, "가져오기 실패: ");
-    $("b-analyze").onclick = () => run(id, "채점표 분석 중… 로컬 LLM 응답에 1~4분 걸릴 수 있습니다.", "analyze",
-      (r) => `분석 완료: 채점표 ${r["결과"].length}개`, "분석 실패: ");
+    const done = (r) => `분석 완료: 채점표 ${r["결과"].length}개` +
+      (r["결과"].length ? "" : " - 표 인식으로 못 찾았습니다. 필요하면 [LLM 분석]을 눌러 보세요.");
+    $("b-analyze").onclick = () => run(id, "표 인식 중…", "analyze", done, "분석 실패: ");
+    $("b-llm").onclick = () => run(id, "LLM 분석 중… 로컬 LLM 응답에 수 분 걸릴 수 있습니다.", "analyze?mode=llm", done, "LLM 분석 실패: ");
     $("b-dl").onclick = () => download(last, `채점기준_${id}.json`);
     document.querySelectorAll("#dout .rv").forEach((box) => {
       box.querySelector(".rvbtn").onclick = () => review(id, box);
@@ -291,7 +295,7 @@
   }
 
   function setButtons(disabled) {
-    ["b-fetch", "b-analyze"].forEach((k) => { if ($(k)) $(k).disabled = disabled; });
+    ["b-fetch", "b-analyze", "b-llm"].forEach((k) => { if ($(k)) $(k).disabled = disabled; });
   }
   function msg(text, err = false) {
     const m = $("dmsg");
@@ -314,6 +318,7 @@
     files = Array.from(list);
     $("picked").textContent = files.map((f) => f.name).join(", ");
     $("run").disabled = !files.length;
+    $("run-llm").disabled = !files.length;
   }
   drop.addEventListener("click", () => input.click());
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") input.click(); });
@@ -321,13 +326,16 @@
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", (e) => pick(e.dataTransfer.files));
-  $("run").addEventListener("click", async () => {
+  // [채점표 분석하기] = 표 인식 규칙만(수 초), [LLM 분석] = 로컬 LLM 만(수 분). 사람이 고른다.
+  $("run").addEventListener("click", () => upload("rule"));
+  $("run-llm").addEventListener("click", () => upload("llm"));
+  async function upload(mode) {
     const fd = new FormData();
     files.forEach((f) => fd.append("files", f));
-    $("run").disabled = true; $("dl").disabled = true; $("uout").innerHTML = "";
-    $("umsg").textContent = "분석 중… 로컬 LLM 응답에 1~3분 걸릴 수 있습니다.";
+    $("run").disabled = true; $("run-llm").disabled = true; $("dl").disabled = true; $("uout").innerHTML = "";
+    $("umsg").textContent = mode === "llm" ? "LLM 분석 중… 로컬 LLM 응답에 수 분 걸릴 수 있습니다." : "표 인식 중…";
     try {
-      ulast = await api("/api/analyze", { method: "POST", body: fd });
+      ulast = await api(`/api/analyze?mode=${mode}`, { method: "POST", body: fd });
       $("uout").innerHTML = renderReport(ulast);
       $("umsg").textContent = `완료: 채점표 ${ulast["결과"].length}개`;
       $("dl").disabled = false;
@@ -335,8 +343,9 @@
       $("umsg").textContent = "실패: " + e.message;
     } finally {
       $("run").disabled = !files.length;
+      $("run-llm").disabled = !files.length;
     }
-  });
+  }
   $("dl").addEventListener("click", () => download(ulast, "채점기준.json"));
 
   loadList();

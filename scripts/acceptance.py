@@ -22,7 +22,7 @@ def main(folders: list[str]) -> None:
         files = sorted(p for p in Path(folder).iterdir() if p.is_file() and not p.name.endswith(".txt"))
         t0 = time.time()
         with tempfile.TemporaryDirectory() as tmp:
-            rep = analyze_files(files, client, Path(tmp))
+            rep = analyze_files(files, client, Path(tmp), mode="llm")
         print(f"\n## {Path(folder).name}  ({time.time() - t0:.0f}초)")
         for f in rep.파일들:
             print(f"  - {f.파일[:50]} | {f.상태} | 후보 {f.후보수}")

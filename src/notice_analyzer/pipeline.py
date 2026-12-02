@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -47,7 +48,13 @@ def _dedupe_key(r: Rubric) -> tuple:
     return r.유형, tuple((it.대항목.replace(" ", ""), it.배점) for it in r.항목)
 
 
-def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> AnalysisReport:
+def analyze_files(paths: list[Path], client: LLMClient | None, workdir: Path,
+                  mode: Literal["rule", "llm"] = "rule") -> AnalysisReport:
+    """mode="rule": 표 인식 규칙만(LLM 안 부름, 수 초). mode="llm": 규칙 없이 LLM 만(수 분).
+
+    화면에서 버튼을 나눠 사람이 고른다([채점표 분석하기] / [LLM 분석]). 규칙이 놓친 공고마다
+    자동으로 LLM 에 넘기면 수 분씩 기다리게 되어서다.
+    """
     statuses: list[FileStatus] = []
     results: list[RubricResult] = []
     seen: set[tuple] = set()
@@ -72,26 +79,24 @@ def analyze_files(paths: list[Path], client: LLMClient, workdir: Path) -> Analys
             statuses.append(FileStatus(파일=path.name, 상태=ext.status))
             continue
         texts.append((path, ext.text))
-        rule_hits[path] = rule_rubrics(path)
+        rule_hits[path] = rule_rubrics(path) if mode == "rule" else []
 
     loan = (sum(len(_LOAN_STRONG.findall(text)) for _, text in texts) >= _LOAN_MIN_HITS
             or any(_LOAN.search(p.name) for p in unpacked))
     if loan:
         rule_hits = {p: [r.model_copy(update={"유형": "C"}) for r in rs] for p, rs in rule_hits.items()}
 
-    # 2단계: 규칙으로 채점표를 하나라도 찾았으면 LLM 을 부르지 않는다(공고당 수 분 → 수 초).
-    if any(rule_hits.values()):
+    if mode == "rule":
         for path, _ in texts:
             found = rule_hits[path]
             for r in found:
                 add(r)
-            state = "ok · 표 인식 " + ",".join(dict.fromkeys(r.유형 for r in found)) if found \
-                else "ok · LLM 생략(표 인식 결과 있음)"
+            state = "ok · 표 인식 " + ",".join(dict.fromkeys(r.유형 for r in found)) if found else "ok · 표 인식 없음"
             statuses.append(FileStatus(파일=path.name, 상태=state))
         results.sort(key=lambda r: _ORDER[r.채점표.유형])
         return AnalysisReport(파일들=statuses, 결과=results)
 
-    # 3단계: 규칙으로 못 찾았을 때만 LLM.
+    # LLM 모드: 키워드 후보 구간마다 LLM 판정·구조화.
     for path, text in texts:
         cands = find_candidates(path.name, text)
         if not cands:
