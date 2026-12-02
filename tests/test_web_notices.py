@@ -41,7 +41,7 @@ class FakeBizinfo:
         return self.notices
 
 
-def make(tmp_path, notices=None, error=None, files=None):
+def make(tmp_path, notices=None, error=None, files=None, **app_kw):
     files = files if files is not None else {"https://f/p": hwpx("평가항목 배점 수행계획 60 창의성 40")}
 
     def handler(request):
@@ -54,7 +54,7 @@ def make(tmp_path, notices=None, error=None, files=None):
         Notice(공고ID="PBLN_2", 공고명="정책자금 융자", 대분류="금융"),
     ], error)
     store = NoticeStore(tmp_path / "data", http=httpx.Client(transport=httpx.MockTransport(handler)))
-    app = create_app(client=FakeLLM(), tmp_root=tmp_path, bizinfo=biz, store=store)
+    app = create_app(client=FakeLLM(), tmp_root=tmp_path, bizinfo=biz, store=store, **app_kw)
     return TestClient(app), biz, store
 
 
@@ -285,3 +285,29 @@ def test_check_bad_index_is_404(tmp_path):
     c = make_check(tmp_path, FakeKanana())
     assert c.get("/api/check-enabled").json() == {"사용": True}
     assert c.post(f"/api/notices/{PID}/check", params={"index": 3}).status_code == 404
+
+
+# ---- LLM 분석 모델 선택 ----
+
+class PickedLLM:
+    def __init__(self):
+        self.models = []
+
+    def factory(self, model):
+        self.models.append(model)
+        return FakeLLM()
+
+
+def test_llm_analyze_uses_picked_model(tmp_path):
+    pk = PickedLLM()
+    c, _, _ = make(tmp_path, review_client=pk.factory, review_models=["m-big", "m-small"])
+    c.post(f"/api/notices/{PID}/fetch")
+    r = c.post(f"/api/notices/{PID}/analyze", params={"mode": "llm", "model": "m-small"})
+    assert r.status_code == 200 and pk.models == ["m-small"]
+
+
+def test_llm_analyze_rejects_model_not_in_llm_list(tmp_path):
+    c, _, _ = make(tmp_path, review_client=PickedLLM().factory, review_models=["m-big"])
+    c.post(f"/api/notices/{PID}/fetch")
+    # 결정모델(카나나)은 글을 만들지 못해 LLM 분석 모델이 될 수 없다
+    assert c.post(f"/api/notices/{PID}/analyze", params={"mode": "llm", "model": "kanana"}).status_code == 400

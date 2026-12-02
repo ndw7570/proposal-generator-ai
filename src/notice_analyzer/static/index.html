@@ -101,6 +101,7 @@
       <p id="picked" class="msg"></p>
       <div class="bar">
         <button id="run" class="act" disabled>채점표 분석하기</button>
+        <select id="u-llmmodel" class="llmmodel" title="LLM(글을 만드는 모델)만 고를 수 있습니다. 결정모델(카나나)은 빠른 점검 전용입니다"></select>
         <button id="run-llm" class="act sub" disabled title="표 인식이 못 읽은 공고용. 로컬 LLM 이라 수 분 걸립니다">LLM 분석</button>
         <button id="dl" class="act sub" disabled>JSON 내려받기</button>
         <span id="umsg" class="msg"></span>
@@ -159,9 +160,9 @@
         ${warns}
         ${items ? `<table><tr><th>평가항목</th><th title="표준분류(보조 표시) - 목차는 평가항목 이름을 그대로 씁니다">분류</th><th class="num">배점</th><th class="num" title="배점 비중 = 권장 분량 비율">분량</th></tr>${items}</table>` : `<p class="empty">항목 표 없음</p>`}
         ${extra}
-        ${reviewable && checkEnabled && r["항목"].length ? `<p class="ckout meta">빠른 점검 대기…</p>` : ""}
+        ${reviewable && checkEnabled && r["항목"].length ? `<p class="ckout meta">빠른 점검(결정모델 · 카나나) 대기…</p>` : ""}
         ${reviewable && reviewModels.length ? `<div class="bar rv" data-i="${idx}">
-          <select class="rvmodel">${reviewModels.map((m) => `<option>${esc(m)}</option>`).join("")}</select>
+          <select class="rvmodel" title="LLM(글을 만드는 모델)만 고를 수 있습니다. 결정모델(카나나)은 빠른 점검 전용입니다">${llmOptions()}</select>
           <button class="act sub rvbtn">AI 검토</button> <span class="rvout meta"></span></div>` : ""}
         <details><summary>근거 원문</summary><pre>${esc(r["출처"]["근거"])}</pre></details>
       </section>`;
@@ -174,7 +175,13 @@
   let notices = [], selected = null, timer = null;
   let reviewModels = [], checkEnabled = false;
   api("/api/check-enabled").then((r) => { checkEnabled = !!r["사용"]; }).catch(() => {});
-  api("/api/review-models").then((r) => { reviewModels = r["모델"] || []; }).catch(() => {});
+  // LLM 목록(글을 만드는 모델): [LLM 분석]·[AI 검토] 공용. 결정모델(카나나)은 여기 없다.
+  const llmOptions = () => reviewModels.map((m) => `<option value="${esc(m)}">LLM · ${esc(m)}</option>`).join("");
+  api("/api/review-models").then((r) => {
+    reviewModels = r["모델"] || [];
+    $("u-llmmodel").innerHTML = llmOptions();
+    if ($("d-llmmodel")) $("d-llmmodel").innerHTML = llmOptions();
+  }).catch(() => {});
   const busy = {};
 
   async function loadList(refresh = false) {
@@ -236,6 +243,7 @@
       <div class="bar">
         <button id="b-fetch" class="act">${saved.length ? "다시 가져오기" : "가져오기"}</button>
         <button id="b-analyze" class="act" ${saved.length ? "" : "disabled"}>채점표 분석하기</button>
+        <select id="d-llmmodel" class="llmmodel" title="LLM(글을 만드는 모델)만 고를 수 있습니다. 결정모델(카나나)은 빠른 점검 전용입니다">${llmOptions()}</select>
         <button id="b-llm" class="act sub" ${saved.length ? "" : "disabled"} title="표 인식이 못 읽은 공고용. 로컬 LLM 이라 수 분 걸립니다">LLM 분석</button>
         <button id="b-dl" class="act sub" ${d["결과"] ? "" : "disabled"}>JSON 내려받기</button>
       </div>
@@ -250,7 +258,7 @@
     const done = (r) => `분석 완료: 채점표 ${r["결과"].length}개` +
       (r["결과"].length ? "" : " - 표 인식으로 못 찾았습니다. 필요하면 [LLM 분석]을 눌러 보세요.");
     $("b-analyze").onclick = () => run(id, "표 인식 중…", "analyze", done, "분석 실패: ");
-    $("b-llm").onclick = () => run(id, "LLM 분석 중… 로컬 LLM 응답에 수 분 걸릴 수 있습니다.", "analyze?mode=llm", done, "LLM 분석 실패: ");
+    $("b-llm").onclick = () => run(id, `LLM 분석 중(${$("d-llmmodel").value})… 로컬 LLM 응답에 수 분 걸릴 수 있습니다.`, `analyze?mode=llm&model=${encodeURIComponent($("d-llmmodel").value)}`, done, "LLM 분석 실패: ");
     $("b-dl").onclick = () => download(last, `채점기준_${id}.json`);
     document.querySelectorAll("#dout .rv").forEach((box) => {
       box.querySelector(".rvbtn").onclick = () => review(id, box);
@@ -276,7 +284,7 @@
           ck.title = `원문 일치 확률 ${Math.round(x["확률"] * 100)}%`;
         });
         const head = r["판정"] === "확인" ? "✓ 원문과 맞아 보임" : r["판정"] === "의심" ? "⚠ 원문과 다를 수 있는 항목 있음" : "❔ 점검 못 함";
-        out.textContent = `빠른 점검: ${head} · ${r["초"]}초` + (r["문제"].length ? ` (${r["문제"].join(", ")})` : "") +
+        out.textContent = `빠른 점검(결정모델 · 카나나): ${head} · ${r["초"]}초` + (r["문제"].length ? ` (${r["문제"].join(", ")})` : "") +
           (r["판정"] === "의심" ? " - 이유는 [AI 검토]로 확인" : "");
       } catch (e) {
         if (selected !== id) return;
@@ -366,7 +374,8 @@
     $("run").disabled = true; $("run-llm").disabled = true; $("dl").disabled = true; $("uout").innerHTML = "";
     $("umsg").textContent = mode === "llm" ? "LLM 분석 중… 로컬 LLM 응답에 수 분 걸릴 수 있습니다." : "표 인식 중…";
     try {
-      ulast = await api(`/api/analyze?mode=${mode}`, { method: "POST", body: fd });
+      const model = mode === "llm" ? `&model=${encodeURIComponent($("u-llmmodel").value)}` : "";
+      ulast = await api(`/api/analyze?mode=${mode}${model}`, { method: "POST", body: fd });
       $("uout").innerHTML = renderReport(ulast);
       $("umsg").textContent = `완료: 채점표 ${ulast["결과"].length}개`;
       $("dl").disabled = false;

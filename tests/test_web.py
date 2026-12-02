@@ -119,3 +119,20 @@ def test_index_has_llm_button(tmp_path):
 def test_index_has_quick_check(tmp_path):
     r = _client(tmp_path).get("/")
     assert "/api/check-enabled" in r.text and "빠른 점검" in r.text
+
+
+def test_upload_llm_analyze_model_must_be_in_llm_list(tmp_path):
+    picked = []
+
+    def factory(model):
+        picked.append(model)
+        return FakeClient()
+    c = _client(tmp_path, review_client=factory, review_models=["m-a"])
+    files = [("files", ("a.hwpx", _hwpx_bytes(TABLE), "application/octet-stream"))]
+    assert c.post("/api/analyze?mode=llm&model=nope", files=files).status_code == 400
+    assert c.post("/api/analyze?mode=llm&model=m-a", files=files).status_code == 200 and picked == ["m-a"]
+
+
+def test_index_separates_llm_and_decision_model(tmp_path):
+    r = _client(tmp_path).get("/")
+    assert "llmmodel" in r.text and "결정모델" in r.text

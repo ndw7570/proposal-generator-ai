@@ -132,16 +132,26 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
             raise HTTPException(409, str(e))
         return {"저장": res.저장, "실패": [list(x) for x in res.실패]}
 
+    def llm_for(mode: str, model: str | None) -> LLMClient:
+        # LLM 분석은 글(JSON)을 만드는 LLM 만 쓸 수 있다. 결정모델(카나나)은 확률만 내므로 목록에 없다.
+        # 모델 이름을 그대로 서버로 넘기므로 설정에 적힌 것만 받는다. 안 고르면 LLM_MODEL.
+        if mode != "llm" or not model:
+            return client
+        if model not in review_models:
+            raise HTTPException(400, "LLM 모델 목록에 없는 모델입니다")
+        return review_client(model)
+
     @app.post("/api/notices/{notice_id}/analyze")
-    def analyze_saved(notice_id: str, mode: Literal["rule", "llm"] = "rule") -> dict:
+    def analyze_saved(notice_id: str, mode: Literal["rule", "llm"] = "rule", model: str | None = None) -> dict:
         check_id(notice_id)
+        llm = llm_for(mode, model)
         try:
             with store.lock(notice_id):
                 files = store.files(notice_id)
                 if not files:
                     raise HTTPException(400, "저장된 공고문이 없습니다. 먼저 [가져오기]를 눌러 주세요")
                 with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
-                    report = analyze_files(files, client, Path(tmp), mode=mode).model_dump()
+                    report = analyze_files(files, llm, Path(tmp), mode=mode).model_dump()
                 store.save_result(notice_id, report)
         except StoreBusy as e:
             raise HTTPException(409, str(e))
@@ -196,7 +206,8 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         return ck.model_dump() | {"초": round(time.time() - t0, 1)}
 
     @app.post("/api/analyze")
-    def analyze(files: list[UploadFile], mode: Literal["rule", "llm"] = "rule") -> dict:
+    def analyze(files: list[UploadFile], mode: Literal["rule", "llm"] = "rule", model: str | None = None) -> dict:
+        llm = llm_for(mode, model)
         # 직접 올린 파일은 요청이 끝나면 지운다.
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
             up = Path(tmp) / "upload"
@@ -213,7 +224,7 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
                 except OverflowError:
                     raise HTTPException(413, f"업로드 합계가 {max_bytes // (1024 * 1024)}MB 를 넘습니다")
                 saved.append(path)
-            report = analyze_files(saved, client, Path(tmp) / "work", mode=mode)
+            report = analyze_files(saved, llm, Path(tmp) / "work", mode=mode)
             return report.model_dump()
 
     return app
