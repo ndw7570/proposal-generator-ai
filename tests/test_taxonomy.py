@@ -18,5 +18,6 @@ def test_classify_priority_order():
     assert classify("기술 우수성 실현 가능성") == "기술성"     # 계획보다 기술성이 먼저
     assert classify("수산업 경영계획 구체성") == "계획 충실성"  # 수행역량보다 계획이 먼저
     assert classify("재무안정성") == "수행역량"
+    assert classify("수익성") == "수행역량" and classify("안정성") == "수행역량"
     assert classify("선박 내빙등급") == "기타(사업 고유)"
     assert classify("1. 사업 적합성") == "사업목적 부합"       # 번호는 떼고 분류

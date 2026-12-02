@@ -60,6 +60,12 @@ def _scale_piece(cell: str) -> str:
     return c
 
 
+def _total_row(cell: str | None) -> tuple[bool, float | None]:
+    """합계 칸인가, 그 칸에 적힌 합계값. "합계", "총 점(70)", "최대(107)" 모양."""
+    m = re.fullmatch(r"(?:합계|계|총계|총점|합)(?:최대)?\(?(\d+(?:\.\d+)?)?점?\)?", _norm(cell))
+    return (True, float(m.group(1)) if m and m.group(1) else None) if m else (False, None)
+
+
 def _find_col(header: list[str], names: tuple[str, ...], exclude: set[int]) -> int | None:
     for name in names:
         for i, cell in enumerate(header):
@@ -100,8 +106,10 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
     scale: list[str] = []  # 지금 세부의 척도 조각. 세부 글자가 새로 나오면 새 목록
     for row in rows[h + 1:]:
         cell = lambda i: (row[i] if i is not None and i < len(row) else "") or ""  # noqa: E731
-        if any(_norm(c) in _TOTAL_WORDS for c in row[:max(item_col, group_col or 0) + 1]):
-            total = _num(cell(pts_col))
+        hits = [_total_row(c) for c in row[:max(item_col, group_col or 0) + 1]]
+        if any(is_total for is_total, _ in hits):
+            # 단계별 표는 합계가 "총 점(70)" 처럼 이름 칸에 있다(전북 마을기업: 재무 30 + 대면 70).
+            total = next((v for _, v in hits if v is not None), None) or _num(cell(pts_col))
             continue
         if _norm(cell(group_col)):
             cur_group = _norm(_SUBTOTAL.sub(r"\1", cell(group_col)))
@@ -153,7 +161,8 @@ def parse_rubric_table(rows: Rows, file: str, where: str) -> Rubric | None:
         method = "정량" if "정량" in it["group"] else "정성" if "정성" in it["group"] else ""
         built.append(Item(대항목=name, 배점=it["subtotal"] if it["subtotal"] is not None else pts_sum,
                           방식=method, 세부=details))
-    return _finish(built, total, bonus, penalty, file, where)
+    # "배점" 열에 등급 글자(S/A/B)·구간("30%이상")만 있는 표는 배점 열로 못 읽는다. 이름 괄호 방식으로 다시 본다.
+    return _finish(built, total, bonus, penalty, file, where) or _parse_named_points(rows, file, where)
 
 
 def _finish(built: list[Item], total: float | None, bonus: list[str], penalty: list[str],
@@ -190,8 +199,9 @@ def _parse_named_points(rows: Rows, file: str, where: str) -> Rubric | None:
     for row in rows[h + 1:]:
         cell = lambda i: (row[i] if i < len(row) else "") or ""  # noqa: E731
         n0 = _norm(cell(0))
-        if n0 in _TOTAL_WORDS:
-            total = next((float(m.group(2)) for c in row[1:] if (m := _SUBTOTAL.match(c.strip()))), None)
+        is_total, value = _total_row(cell(0))
+        if is_total:
+            total = value if value is not None else                 next((float(m.group(2)) for c in row[1:] if (m := _SUBTOTAL.match(c.strip()))), None)
             continue
         if n0 in _SKIP_WORDS:
             continue
@@ -202,13 +212,18 @@ def _parse_named_points(rows: Rows, file: str, where: str) -> Rubric | None:
                 cur = None
                 continue
             m = _SUBTOTAL.match(cell(0).strip())
+            # 이름 칸 바로 옆 머리 없는 칸에 배점만 숫자로 둔 표("성장성 | 10")도 있다.
+            side = _POINTS.match(cell(1)) if not m else None
             cur = {"name": _clean_name(m.group(1) if m else cell(0)),
-                   "pts": float(m.group(2)) if m else None, "details": []}
+                   "pts": float(m.group(2)) if m else float(side.group(1)) if side else None, "details": []}
             items.append(cur)
+            if side:
+                continue
         if cur is None or not _norm(cell(1)):
             continue
         m1 = _SUBTOTAL.match(cell(1).strip())
-        m2 = _SUBTOTAL.match(cell(2).strip())
+        # 셋째 칸은 문항 끝 배점("…적절한가?(15)")일 때만 쓴다. "S (5) A (4)" 처럼 괄호가 여럿이면 척도다.
+        m2 = _SUBTOTAL.match(cell(2).strip()) if len(re.findall(r"\(\s*\d", cell(2))) == 1 else None
         # 척도는 문항 칸(셋째 칸) 뒤에 같은 줄로 펼쳐진다("10 | 8 | 6", "상 (5) | 중 (3)").
         sc = "/".join(x for c in row[3:] if (x := _scale_piece(c)))
         if m1:
