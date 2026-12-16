@@ -1,0 +1,29 @@
+import { Navigate, Route, Routes } from 'react-router';
+import { AppShell } from './AppShell';
+import { DashboardPage } from '../pages/DashboardPage';
+import { GridLabPage } from '../pages/GridLabPage';
+import { KnowledgePage } from '../pages/KnowledgePage';
+import { NoticeDetailPage } from '../pages/NoticeDetailPage';
+import { NoticesPage } from '../pages/NoticesPage';
+import { PlanWriterPage } from '../pages/PlanWriterPage';
+import { PreScorePage } from '../pages/PreScorePage';
+import { UploadAnalysisPage } from '../pages/UploadAnalysisPage';
+
+export function App() {
+  return (
+    <AppShell>
+      <Routes>
+        <Route path="/" element={<Navigate to="/home" replace />} />
+        <Route path="/home" element={<DashboardPage />} />
+        <Route path="/notices" element={<NoticesPage />} />
+        <Route path="/notices/:id" element={<NoticeDetailPage />} />
+        <Route path="/analyze" element={<UploadAnalysisPage />} />
+        <Route path="/plans/write" element={<PlanWriterPage />} />
+        <Route path="/plans/score" element={<PreScorePage />} />
+        <Route path="/knowledge" element={<KnowledgePage />} />
+        <Route path="/lab/grid" element={<GridLabPage />} />
+        <Route path="*" element={<Navigate to="/home" replace />} />
+      </Routes>
+    </AppShell>
+  );
+}

@@ -13,6 +13,6 @@ esac
 npm run build
 node dist/cli.js --version
 cd "$ROOT"
-PY="$ROOT/.venv/Scripts/python"; [ -x "$PY" ] || PY="$ROOT/.venv/bin/python"
+PY="$ROOT/../.venv/Scripts/python"; [ -x "$PY" ] || PY="$ROOT/../.venv/bin/python"
 "$PY" -m pip install -q -e vendor/kordoc/sdk/python
 echo "kordoc 준비 완료: vendor/kordoc/dist/cli.js"

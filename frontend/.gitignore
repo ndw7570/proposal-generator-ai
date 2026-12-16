@@ -1,0 +1,5 @@
+node_modules/
+dist/
+public/ix-mode-init.js
+*.tsbuildinfo
+dist-mock/

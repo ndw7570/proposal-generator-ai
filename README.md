@@ -6,7 +6,7 @@ P015 사업계획서 작성 Agent 의 코드 저장소. 지금은 **공고 분�
 ## 무엇을 하나
 
 **공고 목록 탭(기본):** 화면을 열면 기업마당 공고 목록이 뜬다(금융 제외, 최신순, 검색·분야 필터).
-공고를 누르고 **[가져오기]** → 공고문·첨부를 `data/notices/<공고ID>/` 에 자동 저장,
+공고를 누르고 **[가져오기]** → 공고문·첨부를 `backend/data/notices/<공고ID>/` 에 자동 저장,
 **[채점표 분석하기]** → 저장한 파일을 아래 과정으로 분석하고 결과도 저장(다시 열면 바로 보임).
 
 **직접 올리기 탭:** 기업마당에 없는 공고(IRIS 등)는 파일을 직접 올린다.
@@ -18,7 +18,7 @@ P015 사업계획서 작성 Agent 의 코드 저장소. 지금은 **공고 분�
 1. zip 을 풀고(한글 파일명 CP949 대응) 글자를 뽑는다.
 2. **표 인식(규칙) 먼저**: pdf(PyMuPDF `find_tables`)·hwpx(XML 표)에서 "배점" 열이 있는 표를 칸 단위로 읽는다.
    [채점표 분석하기] 는 이 규칙만 쓴다(LLM 안 부름, 공고당 수 초~30초).
-   **hwp 는 kordoc 엔진**(외부, MIT, `vendor/kordoc` 에 소스째 포함)으로 표·글자를 읽는다. 빌드 전이면 자체 파서(표 없음).
+   **hwp 는 kordoc 엔진**(외부, MIT, `backend/vendor/kordoc` 에 소스째 포함)으로 표·글자를 읽는다. 빌드 전이면 자체 파서(표 없음).
 3. **[LLM 분석] 버튼을 눌렀을 때만**(규칙과 따로, 옆 목록에서 **LLM** 모델을 고른다. 목록 = `LLM_REVIEW_MODELS`): 평가항목·배점 등 키워드 주변(최대 4구간, 구간당 3500자)을 잘라
    **로컬 LLM**(OpenAI 호환 API)이 유형을 판정하고 채점표를 JSON 으로 만든다(공고당 1~4분).
    A 사업계획서 평가표 / B 정량 배점표 / C 융자 신용평가표 / D 언급만 / E 없음
@@ -30,11 +30,11 @@ P015 사업계획서 작성 Agent 의 코드 저장소. 지금은 **공고 분�
 
 ```
 python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[dev]"
-copy .env.example .env      # 값 채우기
+.venv/Scripts/python -m pip install -e "backend[dev]"
+copy backend\.env.example backend\.env      # 값 채우기
 ```
 
-`.env` (git 제외):
+`backend/.env` (git 제외):
 
 | 키 | 뜻 | 예 |
 |---|---|---|
@@ -47,7 +47,7 @@ copy .env.example .env      # 값 채우기
 | `KANANA_BASE_URL` | 결정모델(카나나) 게이트([검토] 버튼). 비우면 [검토] 가 안내만 한다 | `http://<서버>:8131` |
 | `BIZINFO_API_KEY` | 기업마당 지원사업정보 API 인증키 | |
 | `DATA_DIR` | 가져온 공고 저장 위치(git 제외) | 비우면 `./data` |
-| `KORDOC_CLI` | kordoc 엔진 경로. 비우면 `vendor/kordoc/dist/cli.js` 자동 | 보통 비워 둔다 |
+| `KORDOC_CLI` | kordoc 엔진 경로. 비우면 `backend/vendor/kordoc/dist/cli.js` 자동 | 보통 비워 둔다 |
 
 ## 실행
 
@@ -56,24 +56,24 @@ copy .env.example .env      # 값 채우기
 ```
 
 http://127.0.0.1:8015 에서 파일을 끌어다 놓고 "분석". 결과는 "JSON 내려받기" 로 저장한다.
-저장된 파일은 상세 화면에서 열기(pdf)·다운로드할 수 있다. 직접 올린 파일은 요청이 끝나면 지운다(한 번에 50MB). 가져온 공고는 `data/` 에 남는다(파일당 50MB).
+저장된 파일은 상세 화면에서 열기(pdf)·다운로드할 수 있다. 직접 올린 파일은 요청이 끝나면 지운다(한 번에 50MB). 가져온 공고는 `backend/data/` 에 남는다(파일당 50MB).
 
 ## 테스트
 
 ```
-.venv/Scripts/python -m pytest -q
+cd backend && ../.venv/Scripts/python -m pytest -q
 ```
 
-실제 공고 파일 테스트는 `tests/fixtures/real/` 에 hwp·hwpx·pdf 를 넣으면 돈다(git 제외, 없으면 건너뜀).
+실제 공고 파일 테스트는 `backend/tests/fixtures/real/` 에 hwp·hwpx·pdf 를 넣으면 돈다(git 제외, 없으면 건너뜀).
 
 ## 채점표 표본 조사
 
 ```
-PYTHONPATH=src .venv/Scripts/python scripts/sample_rubrics.py 50 20261202   # 건수, 시드
+cd backend && PYTHONPATH=src ../.venv/Scripts/python scripts/sample_rubrics.py 50 20261202   # 건수, 시드
 ```
 
-기업마당 공고를 무작위로 받아 규칙(표 인식)만으로 분석하고 `data/samples/<시드>/rubrics.xlsx` 로 정리한다(LLM 안 씀).
-판정: 규칙 인식 / 후보만(규칙 미인식 - 보강 대상) / 채점표 단서 없음 / 읽기 실패. openpyxl 필요(`pip install -e .[dev]`).
+기업마당 공고를 무작위로 받아 규칙(표 인식)만으로 분석하고 `backend/data/samples/<시드>/rubrics.xlsx` 로 정리한다(LLM 안 씀).
+판정: 규칙 인식 / 후보만(규칙 미인식 - 보강 대상) / 채점표 단서 없음 / 읽기 실패. openpyxl 필요(`pip install -e "backend[dev]"`).
 
 ## 한계
 
@@ -86,11 +86,11 @@ PYTHONPATH=src .venv/Scripts/python scripts/sample_rubrics.py 50 20261202   # �
 
 ## kordoc 엔진 준비 (hwp 표 인식)
 
-kordoc(https://github.com/chrisryugj/kordoc, MIT) 4.25.36 소스가 `vendor/kordoc` 에 들어 있다(출처·버전은 `vendor/README.md`).
+kordoc(https://github.com/chrisryugj/kordoc, MIT) 4.25.36 소스가 `backend/vendor/kordoc` 에 들어 있다(출처·버전은 `backend/vendor/README.md`).
 저장소를 받은 PC 에서 한 번:
 
 ```
-bash scripts/setup_kordoc.sh     # npm ci(설치 스크립트·선택 의존성 제외) → 빌드 → Python SDK 연결
+bash backend/scripts/setup_kordoc.sh     # npm ci(설치 스크립트·선택 의존성 제외) → 빌드 → Python SDK 연결
 ```
 
 오프라인 모드(`KORDOC_OFFLINE=1`)로 띄운다. 사내 보안 검토 승인 후 도입(2026-12-01).

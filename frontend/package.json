@@ -1,0 +1,27 @@
+{
+  "name": "proposal-generator-frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-ix-mode-init.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-ix-mode-init.mjs",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "build:mockup": "node scripts/copy-ix-mode-init.mjs && tsc -b && vite build --mode mock && node scripts/inline-mockup.mjs dist-mock ../../../../design/mockup/index.html"
+  },
+  "dependencies": {
+    "@interx/react-components": "0.1.76",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^7.18.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}
