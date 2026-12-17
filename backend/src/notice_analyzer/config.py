@@ -38,6 +38,9 @@ class Settings:
     kordoc_cli: str = ""
     llm_review_models: list[str] = field(default_factory=list)  # [LLM 분석]·[LLM 검토] 에서 고를 LLM(비면 LLM_MODEL)
     kanana_base_url: str = ""  # 결정모델(카나나) 게이트([검토] 버튼). 비우면 끔
+    criteria_llm_base_url: str = ""
+    criteria_llm_model: str = ""
+    criteria_llm_api_key: str | None = None
 
     @classmethod
     def load(cls, env_path: Path = DEFAULT_ENV) -> "Settings":
@@ -58,4 +61,7 @@ class Settings:
             llm_review_models=[m.strip() for m in get("LLM_REVIEW_MODELS").split(",") if m.strip()]
             or ([get("LLM_MODEL")] if get("LLM_MODEL") else []),
             kanana_base_url=get("KANANA_BASE_URL"),
+            criteria_llm_base_url=get("CRITERIA_LLM_BASE_URL"),
+            criteria_llm_model=get("CRITERIA_LLM_MODEL"),
+            criteria_llm_api_key=get("CRITERIA_LLM_API_KEY") or None,
         )
