@@ -2,7 +2,7 @@ import re
 
 from ..llm import LLMClient, parse_json_reply
 from ..rubric import Rubric
-from .model import Criteria, Gate, Item, Limit, Limits, Requirement, RequiredTable, SourceDoc
+from .model import Criteria, Gate, Item, Limit, Limits, Requirement, RequiredTable, SourceDoc, complete_items
 
 NOTICE_CHAR_LIMIT = 60_000
 
@@ -70,6 +70,18 @@ def _gate_code(raw) -> str:
     return m.group(0) if m else "의무"
 
 
+def _requirement_gates(raw) -> list[str]:
+    codes = []
+    for g in raw if isinstance(raw, list) else []:
+        text = str(g or "").strip().upper()
+        m = _GATE_CODE.match(text)
+        if m:
+            codes.append(m.group(0))
+        elif text == "의무":
+            codes.append("의무")
+    return list(dict.fromkeys(codes))
+
+
 def _number(raw) -> float | None:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
@@ -128,10 +140,9 @@ def draft_criteria(client: LLMClient, notice_text: str, rubrics: list[Rubric], �
 
     reqs = []
     for n, row in enumerate(_rows(data.get("요구"), "요구"), start=1):
-        raw_gates = row.get("관문") if isinstance(row.get("관문"), list) else []
         reqs.append(Requirement(
             번호=f"R{n:02d}", 문장=_text(row.get("문장")), 출처=_text(row.get("출처")), 담당=_owner(row.get("담당")),
-            관문=list(dict.fromkeys(_gate_code(g) for g in raw_gates))))
+            관문=_requirement_gates(row.get("관문"))))
 
     raw_limits = data.get("한도") if isinstance(data.get("한도"), dict) else {}
     tables = [RequiredTable(이름=_text(t.get("이름")), 최소개수=int(_number(t.get("최소개수")) or 0), 출처=_text(t.get("출처")))
@@ -143,4 +154,4 @@ def draft_criteria(client: LLMClient, notice_text: str, rubrics: list[Rubric], �
     sources = [SourceDoc(종류=_text(s.get("종류")), 있음=s.get("있음") is True, 위치=_text(s.get("위치")))
                for s in _rows(data.get("자료"), "자료")]
     kind = data.get("유형") if data.get("유형") in ("실증형", "고객향", "R&D형") else ""
-    return Criteria(공고ID=공고ID, 범위=범위, 유형=kind, 자료=sources, 관문=gates, 항목=items, 요구=reqs, 한도=limits)
+    return Criteria(공고ID=공고ID, 범위=범위, 유형=kind, 자료=sources, 관문=gates, 항목=complete_items(items), 요구=reqs, 한도=limits)

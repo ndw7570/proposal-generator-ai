@@ -77,7 +77,8 @@ def test_prompt_carries_definitions_and_rules():
 
 def test_missing_keys_get_defaults():
     c = run({})
-    assert c.요구 == [] and c.관문 == [] and c.항목 == []
+    assert c.요구 == [] and c.관문 == []
+    assert [(i.코드, i.배점) for i in c.항목] == [(f"S{n}", None) for n in range(1, 10)]
     assert c.한도.분량한도.값 is None and c.한도.필수표 == []
     assert (c.공고ID, c.범위, c.유형, c.상태) == ("PBLN_1", "x", "", "초안")
 
@@ -86,7 +87,24 @@ def test_gate_codes_normalized():
     c = run({"관문": [{"코드": "g2(양식)", "문장": "a"}, {"코드": "공고 의무", "문장": "b"}],
              "요구": [{"문장": "a", "출처": "s", "담당": "S1", "관문": ["g1", "G9", "G1"]}]})
     assert [g.코드 for g in c.관문] == ["G2", "의무"]
-    assert c.요구[0].관문 == ["G1", "의무"]
+    assert [g.id for g in c.관문] == ["G2-1", "의무-1"]
+    assert c.요구[0].관문 == ["G1"]
+
+
+def test_requirement_gate_unknown_labels_dropped_but_duty_kept():
+    c = run({"요구": [{"문장": "a", "출처": "s", "담당": "S1", "관문": ["없음", "-", "G9", "g4", None]},
+                     {"문장": "b", "출처": "s", "담당": "S1", "관문": [" 의무 ", "G2"]}]})
+    assert [r.관문 for r in c.요구] == [["G4"], ["의무", "G2"]]
+
+
+def test_items_completed_and_ordered():
+    c = run({"항목": [{"코드": "S3", "배점": 40}, {"코드": "S1", "배점": 60}]})
+    assert [(i.코드, i.배점) for i in c.항목] == [("S1", 60), ("S2", None), ("S3", 40)] + [(f"S{n}", None) for n in range(4, 10)]
+
+
+def test_duplicate_item_codes_raise():
+    with pytest.raises(ValueError, match="겹친다"):
+        run({"항목": [{"코드": "S1", "배점": 60}, {"코드": "S1(주)", "배점": 40}]})
 
 
 def test_limit_non_number_becomes_none_and_keeps_text():

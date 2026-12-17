@@ -1,6 +1,6 @@
 import re
 
-from .model import Criteria, Gate, Item, Limit, Limits, Requirement
+from .model import Criteria, Gate, Item, Limit, Limits, Requirement, complete_items
 
 SECTION_PREFIXES = {
     "관문": "## 1. 관문",
@@ -88,7 +88,10 @@ def read_scores(lines: list[str]) -> dict[str, float | None]:
     for row in table_with_header(lines, ["항목", "구분"], "## 2. 배점"):
         if not re.match(r"S\d", row[0]):
             continue
-        scores[item_code(row[0], "## 2. 배점")] = leading_number(row[2])
+        code = item_code(row[0], "## 2. 배점")
+        if code in scores:
+            raise ValueError(f"## 2. 배점: 항목 코드가 겹친다: {code}")
+        scores[code] = leading_number(row[2])
     return scores
 
 
@@ -118,10 +121,10 @@ def load_criteria_md(text: str, 공고ID: str) -> Criteria:
 
     scores = read_scores(sections["배점"])
     layers = read_layers(sections["층"])
-    items = [
-        Item(코드=code, 배점=score, 층1=layers[code][0], 층2=layers[code][1], 층3=layers[code][2])
+    items = complete_items([
+        Item(코드=code, 배점=score, **dict(zip(("층1", "층2", "층3"), layers.get(code, []))))
         for code, score in scores.items()
-    ]
+    ])
     confirmed = re.match(r"\d{4}-\d{2}-\d{2}", header_value(text, "확정"))
     if not confirmed:
         raise ValueError("'- 확정:' 줄이 날짜로 시작하지 않는다")

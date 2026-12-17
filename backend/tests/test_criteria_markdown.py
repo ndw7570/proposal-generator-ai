@@ -41,3 +41,17 @@ def test_kepco_gold_reference_items_and_annotated_owner():
 def test_missing_section_raises():
     with pytest.raises(ValueError, match="## 3. 요구 문장"):
         load_criteria_md("# 세부 기준표: x\n", "PBLN_X")
+
+
+def test_missing_item_rows_filled_in_order():
+    text = read("kepco.md")
+    lines = [ln for ln in text.splitlines() if not ln.startswith("| S5 ")]
+    c = load_criteria_md("\n".join(lines), "PBLN_TEST2")
+    assert [i.코드 for i in c.항목] == [f"S{n}" for n in range(1, 10)]
+    assert next(i for i in c.항목 if i.코드 == "S5").배점 is None
+
+
+def test_duplicate_item_row_raises():
+    text = read("kepco.md").replace("| S6 체계·역할 | 기본 | 9.3 |", "| S5 체계·역할 | 기본 | 9.3 |")
+    with pytest.raises(ValueError, match="겹친다"):
+        load_criteria_md(text, "PBLN_TEST2")

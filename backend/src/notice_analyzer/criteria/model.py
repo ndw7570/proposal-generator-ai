@@ -1,10 +1,11 @@
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 ItemCode = Literal["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9"]
 GateCode = Literal["G1", "G2", "G3", "G4", "G5", "의무"]
 
+ITEM_CODES: tuple[str, ...] = get_args(ItemCode)
 TOTAL_SCORE = 100
 SCORE_TOLERANCE = 0.05
 
@@ -19,6 +20,7 @@ class Requirement(BaseModel):
 
 
 class Gate(BaseModel):
+    id: str = ""
     코드: GateCode
     문장: str
     통과조건: str = ""
@@ -76,6 +78,32 @@ class Criteria(BaseModel):
     요구: list[Requirement]
     한도: Limits
 
+    @model_validator(mode="after")
+    def _assign_gate_ids(self):
+        taken = [g.id for g in self.관문 if g.id]
+        duplicated = sorted({i for i in taken if taken.count(i) > 1})
+        if duplicated:
+            raise ValueError("관문 id 가 겹친다: " + ", ".join(duplicated))
+        used = set(taken)
+        for gate in self.관문:
+            if gate.id:
+                continue
+            n = 1
+            while f"{gate.코드}-{n}" in used:
+                n += 1
+            gate.id = f"{gate.코드}-{n}"
+            used.add(gate.id)
+        return self
+
+
+def complete_items(items: list[Item]) -> list[Item]:
+    codes = [i.코드 for i in items]
+    duplicated = sorted({c for c in codes if codes.count(c) > 1})
+    if duplicated:
+        raise ValueError("항목 코드가 겹친다: " + ", ".join(duplicated))
+    by_code = {i.코드: i for i in items}
+    return [by_code.get(code) or Item(코드=code, 배점=None) for code in ITEM_CODES]
+
 
 LIMIT_NAMES = ("분량한도", "지원한도", "부담비율", "사업기간")
 
@@ -84,6 +112,8 @@ def exit_failures(c: Criteria) -> list[str]:
     failures = []
     if not c.범위.strip():
         failures.append("신청 범위가 비어 있다")
+    if not c.유형:
+        failures.append("공고 유형이 비어 있다")
 
     total = sum(i.배점 for i in c.항목 if i.배점 is not None)
     if abs(total - TOTAL_SCORE) > SCORE_TOLERANCE:
@@ -97,10 +127,17 @@ def exit_failures(c: Criteria) -> list[str]:
     if no_source:
         failures.append("출처가 없는 요구 문장: " + ", ".join(no_source))
 
-    empty_limits = [n for n in LIMIT_NAMES
-                    if getattr(c.한도, n).값 is None and not getattr(c.한도, n).공고에없음]
+    no_gate_source = [g.id for g in c.관문 if not g.출처.strip()]
+    if no_gate_source:
+        failures.append("출처가 없는 관문: " + ", ".join(no_gate_source))
+
+    limits = {n: getattr(c.한도, n) for n in LIMIT_NAMES}
+    empty_limits = [n for n, x in limits.items() if x.값 is None and not x.공고에없음]
     if empty_limits:
         failures.append("값이 없는 한도: " + ", ".join(empty_limits))
+    unsourced_limits = [n for n, x in limits.items() if x.값 is not None and not x.출처.strip()]
+    if unsourced_limits:
+        failures.append("출처가 없는 한도 값: " + ", ".join(unsourced_limits))
     return failures
 
 
