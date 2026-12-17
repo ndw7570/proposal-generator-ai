@@ -24,7 +24,9 @@ def test_edit_after_confirm_creates_new_draft_version(tmp_path):
     edited = repo.latest("PBLN_1", "테마 Ⅱ-3").model_copy(update={"범위": "테마 Ⅱ-3"})
     saved = repo.save(edited)
     assert (saved.판, saved.상태) == (2, "초안")
+    assert (saved.확정자, saved.확정일) == ("", "")
     assert [(v.판, v.상태) for v in repo.versions("PBLN_1", "테마 Ⅱ-3")] == [(1, "확정"), (2, "초안")]
+    assert repo.versions("PBLN_1", "테마 Ⅱ-3")[0].확정자 == "검토자A"
 
 
 def test_confirm_blocked_lists_failures(tmp_path):

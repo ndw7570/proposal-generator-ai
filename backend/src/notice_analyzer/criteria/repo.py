@@ -41,7 +41,7 @@ class CriteriaRepo:
                 saved = c.model_copy(update={"판": 1, "상태": "초안"})
                 _insert(conn, saved)
             elif row["상태"] == "확정":
-                saved = c.model_copy(update={"판": row["판"] + 1, "상태": "초안"})
+                saved = c.model_copy(update={"판": row["판"] + 1, "상태": "초안", "확정자": "", "확정일": ""})
                 _insert(conn, saved)
             else:
                 saved = c.model_copy(update={"판": row["판"], "상태": "초안"})
