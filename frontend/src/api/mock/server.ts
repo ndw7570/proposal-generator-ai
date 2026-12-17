@@ -1,5 +1,14 @@
-import type { AnalysisReport, CheckResponse, FetchResult, NoticeDetail, NoticeList, Review } from '../types';
-import { mockChecks, mockNotices, mockReport, mockReviewModels, mockTotal } from './fixtures';
+import type { AnalysisReport, CheckResponse, Criteria, FetchResult, NoticeDetail, NoticeList, Review } from '../types';
+import {
+  MOCK_CRITERIA_NOTICE_ID,
+  MOCK_CRITERIA_SCOPE,
+  buildMockCriteria,
+  mockChecks,
+  mockNotices,
+  mockReport,
+  mockReviewModels,
+  mockTotal,
+} from './fixtures';
 
 const saved = new Set(mockNotices.filter((n) => n.저장됨).map((n) => n.공고ID));
 const results = new Map<string, AnalysisReport>([['PBLN_MOCK_0001', mockReport]]);
@@ -19,9 +28,92 @@ function savedFiles(id: string): string[] {
   return saved.has(id) && found ? found.파일.map((f) => f.이름) : [];
 }
 
-function route(method: string, url: URL): unknown {
+const criteriaVersions = new Map<string, Criteria[]>([
+  [`${MOCK_CRITERIA_NOTICE_ID}|${MOCK_CRITERIA_SCOPE}`, [buildMockCriteria(MOCK_CRITERIA_NOTICE_ID, MOCK_CRITERIA_SCOPE, 1)]],
+]);
+
+function criteriaKey(id: string, scope: string): string {
+  return `${id}|${scope}`;
+}
+
+function latestCriteria(id: string, scope: string): Criteria {
+  const versions = criteriaVersions.get(criteriaKey(id, scope));
+  if (!versions?.length) throw new Error('저장된 기준표가 없습니다');
+  return versions[versions.length - 1];
+}
+
+function exitFailures(c: Criteria): string[] {
+  const failures: string[] = [];
+  if (!c.범위.trim()) failures.push('신청 범위가 비어 있다');
+  const total = c.항목.reduce((sum, i) => sum + (i.배점 ?? 0), 0);
+  if (Math.abs(total - 100) > 0.05) failures.push(`배점 합계가 100이 아니다 (${total})`);
+  const live = c.요구.filter((r) => !r.삭제);
+  const noOwner = live.filter((r) => r.담당 === '기타').map((r) => r.번호);
+  if (noOwner.length) failures.push(`담당 항목이 없는 요구 문장: ${noOwner.join(', ')}`);
+  const noSource = live.filter((r) => !r.출처.trim()).map((r) => r.번호);
+  if (noSource.length) failures.push(`출처가 없는 요구 문장: ${noSource.join(', ')}`);
+  const emptyLimits = (['분량한도', '지원한도', '부담비율', '사업기간'] as const).filter((n) => c.한도[n].값 === null && !c.한도[n].공고에없음);
+  if (emptyLimits.length) failures.push(`값이 없는 한도: ${emptyLimits.join(', ')}`);
+  return failures;
+}
+
+function readBody<T>(body?: BodyInit): T {
+  if (typeof body !== 'string') throw new Error('요청 본문이 없습니다');
+  return JSON.parse(body) as T;
+}
+
+function criteriaRoute(method: string, parts: string[], body?: BodyInit): unknown {
+  const id = decodeURIComponent(parts[2] ?? '');
+  const scope = parts[3] ? decodeURIComponent(parts[3]) : '';
+  const action = parts[4];
+
+  if (method === 'POST' && parts[2] === 'draft') {
+    const request = readBody<{ 공고ID: string; 범위: string }>(body);
+    if (!request.범위.trim() || request.범위.includes('/')) throw new Error('범위가 비었거나 "/" 를 포함합니다');
+    const key = criteriaKey(request.공고ID, request.범위);
+    const versions = criteriaVersions.get(key) ?? [];
+    const created = buildMockCriteria(request.공고ID, request.범위, versions.length + 1);
+    criteriaVersions.set(key, [...versions, created]);
+    return created;
+  }
+  if (method === 'GET' && !scope) {
+    const scopes = [...criteriaVersions.keys()].filter((k) => k.startsWith(`${id}|`)).map((k) => k.slice(id.length + 1));
+    return { 범위들: scopes };
+  }
+  if (method === 'GET' && !action) return latestCriteria(id, scope);
+  if (method === 'GET' && action === 'exit') return { failures: exitFailures(latestCriteria(id, scope)) };
+  if (method === 'PUT' && !action) {
+    const incoming = readBody<Criteria>(body);
+    if (incoming.공고ID !== id || incoming.범위 !== scope) throw new Error('경로와 본문의 공고ID·범위가 다릅니다');
+    const versions = criteriaVersions.get(criteriaKey(id, scope)) ?? [];
+    const latest = versions[versions.length - 1];
+    if (latest?.상태 === '확정') {
+      const next: Criteria = { ...incoming, 판: latest.판 + 1, 상태: '초안', 확정일: '', 확정자: '' };
+      criteriaVersions.set(criteriaKey(id, scope), [...versions, next]);
+      return next;
+    }
+    const saved: Criteria = { ...incoming, 판: latest?.판 ?? 1 };
+    criteriaVersions.set(criteriaKey(id, scope), [...versions.slice(0, -1), saved]);
+    return saved;
+  }
+  if (method === 'POST' && action === 'confirm') {
+    const current = latestCriteria(id, scope);
+    const failures = exitFailures(current);
+    if (failures.length) throw new Error(failures.join(' / '));
+    const request = readBody<{ 확정자: string; 확정일: string }>(body);
+    const confirmed: Criteria = { ...current, 상태: '확정', 확정자: request.확정자, 확정일: request.확정일 };
+    const versions = criteriaVersions.get(criteriaKey(id, scope)) ?? [];
+    criteriaVersions.set(criteriaKey(id, scope), [...versions.slice(0, -1), confirmed]);
+    return confirmed;
+  }
+  throw new Error(`예시 데이터가 없는 요청입니다: ${method} ${parts.join('/')}`);
+}
+
+function route(method: string, url: URL, body?: BodyInit): unknown {
   const path = url.pathname;
   const parts = path.split('/').filter(Boolean);
+
+  if (parts[0] === 'api' && parts[1] === 'criteria') return criteriaRoute(method, parts, body);
 
   if (method === 'GET' && path === '/api/notices') {
     const q = url.searchParams.get('q') ?? '';
@@ -72,7 +164,7 @@ function route(method: string, url: URL): unknown {
   throw new Error(`예시 데이터가 없는 요청입니다: ${method} ${path}`);
 }
 
-export async function mockRequest<T>(method: string, path: string, _body?: BodyInit, signal?: AbortSignal): Promise<T> {
-  await delay(method === 'POST' ? 700 : 250, signal);
-  return route(method, new URL(path, 'http://mock.local')) as T;
+export async function mockRequest<T>(method: string, path: string, body?: BodyInit, signal?: AbortSignal): Promise<T> {
+  await delay(method === 'GET' ? 250 : 700, signal);
+  return route(method, new URL(path, 'http://mock.local'), body) as T;
 }

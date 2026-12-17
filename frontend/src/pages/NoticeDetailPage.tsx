@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import {
   IxAlert,
   IxBadge,
@@ -29,6 +29,7 @@ type Busy = 'fetch' | 'analyze' | 'check' | `review-${number}` | null;
 export function NoticeDetailPage() {
   const { id = '' } = useParams();
   const toast = useIxToast();
+  const navigate = useNavigate();
   const [detail, setDetail] = useState<NoticeDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
@@ -169,6 +170,14 @@ export function NoticeDetailPage() {
               loading={busy === 'analyze'}
               disabled={!hasFiles || (busy !== null && busy !== 'analyze')}
               onClick={analyze}
+            />
+            <IxButton
+              variant="tertiary"
+              size="xsmall"
+              icon="table-options"
+              text="세부 기준표"
+              disabled={!hasFiles}
+              onClick={() => navigate(`/plans/criteria/${encodeURIComponent(id)}`)}
             />
             <IxButton
               variant="tertiary"

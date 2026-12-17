@@ -111,3 +111,78 @@ export interface Review {
 }
 
 export type AnalyzeMode = 'rule' | 'llm';
+
+export type ItemCode = 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' | 'S7' | 'S8' | 'S9';
+export type GateCode = 'G1' | 'G2' | 'G3' | 'G4' | 'G5' | '의무';
+
+export interface CriteriaRequirement {
+  번호: string;
+  문장: string;
+  출처: string;
+  담당: ItemCode | '기타';
+  관문: GateCode[];
+  삭제: boolean;
+}
+
+export interface CriteriaGate {
+  코드: GateCode;
+  문장: string;
+  통과조건: string;
+  출처: string;
+  사람확인: '' | '예' | '아니오';
+}
+
+export interface CriteriaItem {
+  코드: ItemCode;
+  배점: number | null;
+  층1: string;
+  층2: string;
+  층3: string;
+}
+
+export interface CriteriaLimit {
+  값: number | null;
+  단위: string;
+  원문: string;
+  출처: string;
+  공고에없음: boolean;
+}
+
+export interface CriteriaRequiredTable {
+  이름: string;
+  최소개수: number;
+  출처: string;
+}
+
+export interface CriteriaLimits {
+  분량한도: CriteriaLimit;
+  지원한도: CriteriaLimit;
+  부담비율: CriteriaLimit;
+  사업기간: CriteriaLimit;
+  필수표: CriteriaRequiredTable[];
+}
+
+export interface CriteriaSourceDoc {
+  종류: string;
+  있음: boolean;
+  위치: string;
+}
+
+export interface Criteria {
+  공고ID: string;
+  범위: string;
+  유형: '실증형' | '고객향' | 'R&D형' | '';
+  판: number;
+  상태: '초안' | '확정';
+  확정일: string;
+  확정자: string;
+  자료: CriteriaSourceDoc[];
+  관문: CriteriaGate[];
+  항목: CriteriaItem[];
+  요구: CriteriaRequirement[];
+  한도: CriteriaLimits;
+}
+
+export interface CriteriaExit {
+  failures: string[];
+}
