@@ -92,9 +92,9 @@ function criteriaRoute(method: string, parts: string[], body?: BodyInit): unknow
       criteriaVersions.set(criteriaKey(id, scope), [...versions, next]);
       return next;
     }
-    const saved: Criteria = { ...incoming, 판: latest?.판 ?? 1 };
-    criteriaVersions.set(criteriaKey(id, scope), [...versions.slice(0, -1), saved]);
-    return saved;
+    const updated: Criteria = { ...incoming, 판: latest?.판 ?? 1 };
+    criteriaVersions.set(criteriaKey(id, scope), [...versions.slice(0, -1), updated]);
+    return updated;
   }
   if (method === 'POST' && action === 'confirm') {
     const current = latestCriteria(id, scope);

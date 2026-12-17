@@ -52,6 +52,13 @@ interface LimitRow {
   공고에없음: boolean;
 }
 
+class SaveCancelled extends Error {}
+
+function localDate(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function toRequirementRow(requirement: CriteriaRequirement): RequirementRow {
   return { ...requirement, 관문: requirement.관문.join(', ') };
 }
@@ -167,6 +174,7 @@ function BatchGridCard<T>({ title, titleContent, footer, onBatchSave, ...grid }:
         confirm={(request) => dialog.confirm(request.message, request.title)}
         alert={(request) => dialog.alert(request.message, request.title)}
         onError={(error) => {
+          if (error instanceof SaveCancelled) return;
           console.error(error);
           toast.error(errorMessage(error));
         }}
@@ -239,7 +247,7 @@ export function CriteriaPage() {
   async function persist(next: Criteria) {
     if (criteria?.상태 === '확정') {
       const agreed = await dialog.confirm('확정본을 고치면 새 판(초안)이 생깁니다. 저장할까요?', '확정본 수정');
-      if (!agreed) throw new Error('저장을 취소했습니다');
+      if (!agreed) throw new SaveCancelled('저장을 취소했습니다');
     }
     const saved = await saveCriteria(next);
     await show(saved);
@@ -276,7 +284,7 @@ export function CriteriaPage() {
   async function saveLimits(changes: IxChangeSet<LimitRow>) {
     if (!criteria) throw new Error('기준표가 아직 없습니다');
     const next: CriteriaLimits = { ...criteria.한도 };
-    for (const { 이름, ...limit } of changes.modified) next[이름] = limit;
+    for (const { 이름, 값, ...limit } of changes.modified) next[이름] = { ...limit, 값: 값 === undefined || (값 as unknown) === '' ? null : 값 };
     await persist({ ...criteria, 한도: next });
   }
 
@@ -318,7 +326,7 @@ export function CriteriaPage() {
     setBusy('confirm');
     setError(null);
     try {
-      const confirmed = await confirmCriteria(criteria.공고ID, criteria.범위, confirmer.trim(), new Date().toISOString().slice(0, 10));
+      const confirmed = await confirmCriteria(criteria.공고ID, criteria.범위, confirmer.trim(), localDate());
       await show(confirmed);
       toast.success(`확정했습니다 (판 ${confirmed.판})`);
     } catch (reason) {
