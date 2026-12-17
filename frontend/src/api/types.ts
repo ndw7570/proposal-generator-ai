@@ -125,6 +125,7 @@ export interface CriteriaRequirement {
 }
 
 export interface CriteriaGate {
+  id: string;
   코드: GateCode;
   문장: string;
   통과조건: string;
@@ -168,10 +169,12 @@ export interface CriteriaSourceDoc {
   위치: string;
 }
 
+export type CriteriaType = '실증형' | '고객향' | 'R&D형';
+
 export interface Criteria {
   공고ID: string;
   범위: string;
-  유형: '실증형' | '고객향' | 'R&D형' | '';
+  유형: CriteriaType | '';
   판: number;
   상태: '초안' | '확정';
   확정일: string;

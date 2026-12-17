@@ -42,9 +42,57 @@ function latestCriteria(id: string, scope: string): Criteria {
   return versions[versions.length - 1];
 }
 
+const highestUsed = new Map<string, number>();
+
+function numberValue(번호: string): number {
+  if (!/^R(\d{2}|[1-9]\d{2,})$/.test(번호)) throw new Error(`요구 문장 번호 형식이 틀렸다(R01, R100 형식): '${번호}'`);
+  return Number(번호.slice(1));
+}
+
+function formatNumber(n: number): string {
+  return `R${String(n).padStart(2, '0')}`;
+}
+
+function highestOf(key: string): number {
+  const stored = (criteriaVersions.get(key) ?? []).flatMap((v) => v.요구.map((r) => numberValue(r.번호)));
+  return Math.max(highestUsed.get(key) ?? 0, 0, ...stored);
+}
+
+function reserve(key: string, c: Criteria) {
+  highestUsed.set(key, Math.max(highestOf(key), 0, ...c.요구.map((r) => numberValue(r.번호))));
+}
+
+function checkNumbers(previous: Criteria | undefined, incoming: Criteria, highest: number) {
+  const numbers = incoming.요구.map((r) => r.번호);
+  numbers.forEach(numberValue);
+  const duplicated = [...new Set(numbers.filter((n, i) => numbers.indexOf(n) !== i))].sort();
+  if (duplicated.length) throw new Error(`요구 문장 번호가 겹친다: ${duplicated.join(', ')}`);
+  const old = previous?.요구.map((r) => r.번호) ?? [];
+  const missing = old.filter((n) => !numbers.includes(n));
+  if (missing.length) throw new Error(`이전 판의 요구 문장 번호가 빠졌다(지우려면 삭제 표시): ${missing.join(', ')}`);
+  if (numbers.filter((n) => old.includes(n)).join() !== old.join()) throw new Error('이전 요구 문장 번호의 순서가 바뀌었다');
+  const reused = numbers.filter((n) => !old.includes(n) && numberValue(n) <= highest);
+  if (reused.length) throw new Error(`새 요구 문장 번호는 ${formatNumber(highest)} 보다 커야 한다: ${reused.join(', ')}`);
+}
+
+function checkScope(scope: string): string {
+  const stripped = scope.trim();
+  if (!stripped) throw new Error('신청 범위가 비어 있습니다');
+  if (stripped === '.' || stripped === '..') throw new Error('신청 범위로 . 이나 .. 은 쓸 수 없습니다');
+  if (stripped.includes('/')) throw new Error('신청 범위에는 / 를 쓸 수 없습니다');
+  return stripped;
+}
+
+function isDate(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const parsed = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text;
+}
+
 function exitFailures(c: Criteria): string[] {
   const failures: string[] = [];
   if (!c.범위.trim()) failures.push('신청 범위가 비어 있다');
+  if (!c.유형) failures.push('공고 유형이 비어 있다');
   const total = c.항목.reduce((sum, i) => sum + (i.배점 ?? 0), 0);
   if (Math.abs(total - 100) > 0.05) failures.push(`배점 합계가 100이 아니다 (${total})`);
   const live = c.요구.filter((r) => !r.삭제);
@@ -52,8 +100,13 @@ function exitFailures(c: Criteria): string[] {
   if (noOwner.length) failures.push(`담당 항목이 없는 요구 문장: ${noOwner.join(', ')}`);
   const noSource = live.filter((r) => !r.출처.trim()).map((r) => r.번호);
   if (noSource.length) failures.push(`출처가 없는 요구 문장: ${noSource.join(', ')}`);
-  const emptyLimits = (['분량한도', '지원한도', '부담비율', '사업기간'] as const).filter((n) => c.한도[n].값 === null && !c.한도[n].공고에없음);
+  const noGateSource = c.관문.filter((g) => !g.출처.trim()).map((g) => g.id);
+  if (noGateSource.length) failures.push(`출처가 없는 관문: ${noGateSource.join(', ')}`);
+  const names = ['분량한도', '지원한도', '부담비율', '사업기간'] as const;
+  const emptyLimits = names.filter((n) => c.한도[n].값 === null && !c.한도[n].공고에없음);
   if (emptyLimits.length) failures.push(`값이 없는 한도: ${emptyLimits.join(', ')}`);
+  const unsourcedLimits = names.filter((n) => c.한도[n].값 !== null && !c.한도[n].출처.trim());
+  if (unsourcedLimits.length) failures.push(`출처가 없는 한도 값: ${unsourcedLimits.join(', ')}`);
   return failures;
 }
 
@@ -68,12 +121,19 @@ function criteriaRoute(method: string, parts: string[], body?: BodyInit): unknow
   const action = parts[4];
 
   if (method === 'POST' && parts[2] === 'draft') {
-    const request = readBody<{ 공고ID: string; 범위: string }>(body);
-    if (!request.범위.trim() || request.범위.includes('/')) throw new Error('범위가 비었거나 "/" 를 포함합니다');
-    const key = criteriaKey(request.공고ID, request.범위);
+    const request = readBody<{ 공고ID: string; 범위: string; overwrite?: boolean }>(body);
+    const target = checkScope(request.범위);
+    const key = criteriaKey(request.공고ID, target);
     const versions = criteriaVersions.get(key) ?? [];
-    const created = buildMockCriteria(request.공고ID, request.범위, versions.length + 1);
-    criteriaVersions.set(key, [...versions, created]);
+    const latest = versions[versions.length - 1];
+    if (latest && !request.overwrite) throw new Error('이미 기준표가 있습니다. 덮어쓰려면 overwrite=true');
+    const start = highestOf(key);
+    const built = buildMockCriteria(request.공고ID, target, 1);
+    const drafted: Criteria = { ...built, 요구: built.요구.map((r, i) => ({ ...r, 번호: formatNumber(start + i + 1) })) };
+    const created: Criteria =
+      latest === undefined ? drafted : { ...drafted, 판: latest.상태 === '확정' ? latest.판 + 1 : latest.판 };
+    criteriaVersions.set(key, latest?.상태 === '초안' ? [...versions.slice(0, -1), created] : [...versions, created]);
+    reserve(key, created);
     return created;
   }
   if (method === 'GET' && !scope) {
@@ -84,23 +144,33 @@ function criteriaRoute(method: string, parts: string[], body?: BodyInit): unknow
   if (method === 'GET' && action === 'exit') return { failures: exitFailures(latestCriteria(id, scope)) };
   if (method === 'PUT' && !action) {
     const incoming = readBody<Criteria>(body);
-    if (incoming.공고ID !== id || incoming.범위 !== scope) throw new Error('경로와 본문의 공고ID·범위가 다릅니다');
-    const versions = criteriaVersions.get(criteriaKey(id, scope)) ?? [];
+    if (checkScope(scope) !== scope) throw new Error('신청 범위 앞뒤에 공백을 둘 수 없습니다');
+    if (incoming.공고ID !== id || incoming.범위 !== scope) throw new Error('경로와 본문의 공고ID · 범위가 다릅니다');
+    const gateIds = incoming.관문.map((g) => g.id);
+    if (new Set(gateIds).size !== gateIds.length) throw new Error('관문 id 가 겹친다');
+    const key = criteriaKey(id, scope);
+    const versions = criteriaVersions.get(key) ?? [];
     const latest = versions[versions.length - 1];
+    checkNumbers(latest, incoming, highestOf(key));
     if (latest?.상태 === '확정') {
       const next: Criteria = { ...incoming, 판: latest.판 + 1, 상태: '초안', 확정일: '', 확정자: '' };
-      criteriaVersions.set(criteriaKey(id, scope), [...versions, next]);
+      criteriaVersions.set(key, [...versions, next]);
+      reserve(key, next);
       return next;
     }
-    const updated: Criteria = { ...incoming, 판: latest?.판 ?? 1 };
-    criteriaVersions.set(criteriaKey(id, scope), [...versions.slice(0, -1), updated]);
+    const updated: Criteria = { ...incoming, 판: latest?.판 ?? 1, 상태: '초안' };
+    criteriaVersions.set(key, [...versions.slice(0, -1), updated]);
+    reserve(key, updated);
     return updated;
   }
   if (method === 'POST' && action === 'confirm') {
     const current = latestCriteria(id, scope);
-    const failures = exitFailures(current);
-    if (failures.length) throw new Error(failures.join(' / '));
     const request = readBody<{ 확정자: string; 확정일: string }>(body);
+    if (current.상태 === '확정') throw new Error('이미 확정된 판이다');
+    if (!isDate(request.확정일)) throw new Error('확정일이 YYYY-MM-DD 날짜가 아니다');
+    const failures = exitFailures(current);
+    if (!request.확정자.trim()) failures.push('확정한 사람이 비어 있다');
+    if (failures.length) throw new Error(failures.join(' / '));
     const confirmed: Criteria = { ...current, 상태: '확정', 확정자: request.확정자, 확정일: request.확정일 };
     const versions = criteriaVersions.get(criteriaKey(id, scope)) ?? [];
     criteriaVersions.set(criteriaKey(id, scope), [...versions.slice(0, -1), confirmed]);

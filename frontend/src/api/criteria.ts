@@ -10,8 +10,8 @@ export async function fetchScopes(noticeId: string): Promise<string[]> {
   return result.범위들;
 }
 
-export function draftCriteria(noticeId: string, scope: string): Promise<Criteria> {
-  return sendJson<Criteria>('POST', '/api/criteria/draft', { 공고ID: noticeId, 범위: scope });
+export function draftCriteria(noticeId: string, scope: string, overwrite: boolean): Promise<Criteria> {
+  return sendJson<Criteria>('POST', '/api/criteria/draft', { 공고ID: noticeId, 범위: scope, overwrite });
 }
 
 export function fetchCriteria(noticeId: string, scope: string): Promise<Criteria> {

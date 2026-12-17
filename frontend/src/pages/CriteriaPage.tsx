@@ -23,11 +23,17 @@ import {
 } from '@interx/react-components';
 import { errorMessage } from '../api/client';
 import { confirmCriteria, draftCriteria, fetchCriteria, fetchExit, fetchScopes, saveCriteria } from '../api/criteria';
-import type { Criteria, CriteriaGate, CriteriaItem, CriteriaLimits, CriteriaRequirement, GateCode } from '../api/types';
+import type { Criteria, CriteriaGate, CriteriaItem, CriteriaLimits, CriteriaRequirement, CriteriaType, GateCode } from '../api/types';
 
 const GATE_CODES: readonly string[] = ['G1', 'G2', 'G3', 'G4', 'G5', '의무'];
 const LIMIT_NAMES = ['분량한도', '지원한도', '부담비율', '사업기간'] as const;
 const OWNER_OPTIONS = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', '기타'].map((value) => ({ value, label: value }));
+const TYPE_OPTIONS: { value: CriteriaType; label: string }[] = [
+  { value: '실증형', label: '실증형' },
+  { value: '고객향', label: '고객향' },
+  { value: 'R&D형', label: 'R&D형' },
+];
+const UNSAVED_REASON = '저장하지 않은 편집이 있습니다';
 const CHECK_OPTIONS = [
   { value: '', label: '미확인' },
   { value: '예', label: '예' },
@@ -79,7 +85,10 @@ function formatNumber(number: number): string {
 }
 
 function highestNumber(requirements: readonly { 번호: string }[]): number {
-  return requirements.reduce((highest, r) => Math.max(highest, Number(r.번호.slice(1))), 0);
+  return requirements.reduce((highest, r) => {
+    const match = /^R(\d+)$/.exec(r.번호);
+    return match ? Math.max(highest, Number(match[1])) : highest;
+  }, 0);
 }
 
 function roundedSum(values: readonly (number | null)[]): number {
@@ -117,6 +126,9 @@ const itemColumns: IxGridColumnDef<CriteriaItem>[] = [
     aggregateFormat: (value) => String(Math.round(Number(value) * 100) / 100),
     helpText: '합계가 100(±0.05)이어야 확정할 수 있다.',
   },
+  { property: '층1', title: '① 있다', minWidth: '220px', multiline: true, textWrap: 'wrap', maxLines: 3, maxLength: 1000 },
+  { property: '층2', title: '② 이어진다', minWidth: '220px', multiline: true, textWrap: 'wrap', maxLines: 3, maxLength: 1000 },
+  { property: '층3', title: '③ 맞는다', minWidth: '220px', multiline: true, textWrap: 'wrap', maxLines: 3, maxLength: 1000 },
 ];
 
 const gateColumns: IxGridColumnDef<CriteriaGate>[] = [
@@ -133,7 +145,7 @@ const limitColumns: IxGridColumnDef<LimitRow>[] = [
   { property: '단위', title: '단위', width: '110px', maxLength: 20 },
   { property: '공고에없음', title: '공고에 없음', width: '110px', columnType: 'checkbox' },
   { property: '원문', title: '원문', minWidth: '220px', editable: false, textWrap: 'wrap', maxLines: 2 },
-  { property: '출처', title: '출처', minWidth: '160px', editable: false },
+  { property: '출처', title: '출처', minWidth: '160px', maxLength: 200, helpText: '값을 적었으면 출처도 적어야 확정할 수 있다.' },
 ];
 
 type BatchGridCardProps<T> = Pick<IxGridProps<T>, 'items' | 'rowKey' | 'columns'> &
@@ -141,16 +153,18 @@ type BatchGridCardProps<T> = Pick<IxGridProps<T>, 'items' | 'rowKey' | 'columns'
     title: string;
     titleContent?: ReactNode;
     footer?: ReactNode;
+    lockedReason?: string;
+    onDirtyChange: (dirty: boolean) => void;
   };
 
-function BatchGridCard<T>({ title, titleContent, footer, onBatchSave, ...grid }: BatchGridCardProps<T>) {
+function BatchGridCard<T>({ title, titleContent, footer, lockedReason, onDirtyChange, onBatchSave, ...grid }: BatchGridCardProps<T>) {
   const handle = useRef<IxGridHandle<T>>(null);
   const dialog = useIxDialog();
   const toast = useIxToast();
   const [dirty, setDirty] = useState(false);
 
   const headerButtons: IxCardHeaderButton[] = [
-    { key: 'edit', text: '일괄 편집', icon: 'edit', primary: !dirty },
+    { key: 'edit', text: '일괄 편집', icon: 'edit', primary: !dirty, disabled: !!lockedReason, disabledReason: lockedReason },
     { key: 'save', text: '저장', icon: 'device-floppy', primary: dirty, disabled: !dirty, disabledReason: '바꾼 것이 없습니다' },
   ];
 
@@ -178,7 +192,12 @@ function BatchGridCard<T>({ title, titleContent, footer, onBatchSave, ...grid }:
           console.error(error);
           toast.error(errorMessage(error));
         }}
-        onHasChangesChange={setDirty}
+        editingDisabled={!!lockedReason}
+        editingDisabledReason={lockedReason}
+        onHasChangesChange={(next) => {
+          setDirty(next);
+          onDirtyChange(next);
+        }}
         onBatchSave={onBatchSave}
         {...grid}
       />
@@ -200,6 +219,7 @@ export function CriteriaPage() {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState<'draft' | 'confirm' | null>(null);
   const [requirementErrors, setRequirementErrors] = useState<readonly IxCellError<RequirementRow>[]>([]);
+  const [dirtyGrid, setDirtyGrid] = useState<string | null>(null);
   const issuedNumber = useRef(0);
 
   const show = useCallback(async (next: Criteria) => {
@@ -277,8 +297,27 @@ export function CriteriaPage() {
 
   async function saveGates(changes: IxChangeSet<CriteriaGate>) {
     if (!criteria) throw new Error('기준표가 아직 없습니다');
-    const modified = new Map(changes.modified.map((row) => [row.코드, row]));
-    await persist({ ...criteria, 관문: criteria.관문.map((gate) => modified.get(gate.코드) ?? gate) });
+    const modified = new Map(changes.modified.map((row) => [row.id, row]));
+    await persist({ ...criteria, 관문: criteria.관문.map((gate) => modified.get(gate.id) ?? gate) });
+  }
+
+  async function changeType(유형: CriteriaType) {
+    if (!criteria) throw new Error('기준표가 아직 없습니다');
+    try {
+      await persist({ ...criteria, 유형 });
+    } catch (reason) {
+      if (reason instanceof SaveCancelled) return;
+      console.error(reason);
+      setError(errorMessage(reason));
+    }
+  }
+
+  function trackDirty(grid: string) {
+    return (dirty: boolean) => setDirtyGrid((current) => (dirty ? grid : current === grid ? null : current));
+  }
+
+  function lockedFor(grid: string): string | undefined {
+    return dirtyGrid !== null && dirtyGrid !== grid ? UNSAVED_REASON : undefined;
   }
 
   async function saveLimits(changes: IxChangeSet<LimitRow>) {
@@ -300,10 +339,18 @@ export function CriteriaPage() {
       setError('범위를 고르거나 새 범위 이름을 입력하세요');
       return;
     }
+    const exists = scopes.includes(target);
+    if (exists) {
+      const agreed = await dialog.confirm(
+        `「${target}」 범위에는 이미 기준표가 있습니다. AI 초안으로 덮어쓰면 사람이 고친 내용이 사라집니다. 기존 요구 문장 번호는 다시 쓰지 않고 새 번호를 붙입니다. 덮어쓸까요?`,
+        '기준표 덮어쓰기',
+      );
+      if (!agreed) return;
+    }
     setBusy('draft');
     setError(null);
     try {
-      const drafted = await draftCriteria(noticeId, target);
+      const drafted = await draftCriteria(noticeId, target, exists);
       setScopes((list) => (list.includes(target) ? list : [...list, target]));
       setScope(target);
       setNewScope('');
@@ -347,6 +394,7 @@ export function CriteriaPage() {
 
   const liveRequirements = criteria?.요구.filter((r) => !r.삭제).length ?? 0;
   const scoreTotal = criteria ? roundedSum(criteria.항목.map((i) => i.배점)) : 0;
+  const unsaved = dirtyGrid !== null;
 
   return (
     <div className="app-stack">
@@ -381,14 +429,28 @@ export function CriteriaPage() {
               icon="sparkles"
               text="AI 초안 만들기"
               loading={busy === 'draft'}
-              disabled={busy !== null && busy !== 'draft'}
+              disabled={unsaved || (busy !== null && busy !== 'draft')}
+              title={unsaved ? UNSAVED_REASON : undefined}
               onClick={makeDraft}
             />
           </>
         }
       >
         {criteria ? (
-          <IxDescriptionList columns={3} size="small">
+          <IxDescriptionList columns={4} size="small">
+            <IxDescriptionItem label="공고 유형">
+              <IxSelect
+                items={TYPE_OPTIONS}
+                value={criteria.유형 || null}
+                onChange={(value) => void changeType(value)}
+                placeholder="유형을 고르세요"
+                disabled={unsaved || busy !== null}
+                invalid={!criteria.유형}
+                size="xsmall"
+                width="140px"
+                ariaLabel="공고 유형"
+              />
+            </IxDescriptionItem>
             <IxDescriptionItem label="요구 문장" text={`${liveRequirements}개`} />
             <IxDescriptionItem label="관문" text={`${criteria.관문.length}개`} />
             <IxDescriptionItem label="배점 합계" text={`${scoreTotal} / 100`} />
@@ -421,7 +483,8 @@ export function CriteriaPage() {
                     icon="circle-check"
                     text="확정"
                     loading={busy === 'confirm'}
-                    disabled={failures === null || failures.length > 0 || (busy !== null && busy !== 'confirm')}
+                    disabled={unsaved || failures === null || failures.length > 0 || (busy !== null && busy !== 'confirm')}
+                    title={unsaved ? UNSAVED_REASON : undefined}
                     onClick={confirm}
                   />
                 </>
@@ -429,6 +492,7 @@ export function CriteriaPage() {
             }
           >
             <div className="app-stack">
+              {unsaved && <IxAlert variant="information" message={`${UNSAVED_REASON}. 그 표를 저장하거나 취소해야 다른 표를 편집하거나 확정할 수 있습니다.`} />}
               {criteria.상태 === '확정' && (
                 <IxAlert variant="success" message={`확정본입니다 (판 ${criteria.판}, 확정자 ${criteria.확정자}, ${criteria.확정일}). 고치면 새 판(초안)이 생깁니다.`} />
               )}
@@ -453,32 +517,38 @@ export function CriteriaPage() {
             onCellErrorsChange={setRequirementErrors}
             showFilterRow
             showWrapToggle
+            lockedReason={lockedFor('요구')}
+            onDirtyChange={trackDirty('요구')}
             onBatchSave={saveRequirements}
           />
 
-          <div className="app-grid-2">
-            <BatchGridCard<CriteriaItem>
-              title="배점 (S1 ~ S9)"
-              titleContent={<IxBadge color={Math.abs(scoreTotal - 100) > 0.05 ? 'danger' : 'success'} text={`합계 ${scoreTotal}`} />}
-              items={criteria.항목}
-              rowKey={(row) => row.코드}
-              columns={itemColumns}
-              allowAdd={false}
-              allowDelete={false}
-              showTotals
-              onBatchSave={saveItems}
-            />
-            <BatchGridCard<CriteriaGate>
-              title="관문"
-              titleContent={<IxBadge color="gray" text={`${criteria.관문.length}개`} />}
-              items={criteria.관문}
-              rowKey={(row) => row.코드}
-              columns={gateColumns}
-              allowAdd={false}
-              allowDelete={false}
-              onBatchSave={saveGates}
-            />
-          </div>
+          <BatchGridCard<CriteriaItem>
+            title="배점 · 층 기준 (S1 ~ S9)"
+            titleContent={<IxBadge color={Math.abs(scoreTotal - 100) > 0.05 ? 'danger' : 'success'} text={`합계 ${scoreTotal}`} />}
+            footer={<span className="app-text">층 기준(① 있다 · ② 이어진다 · ③ 맞는다)은 로컬 모델로 초안을 만들면 비어 있으니 사람이 이 공고의 말로 쓴다.</span>}
+            items={criteria.항목}
+            rowKey={(row) => row.코드}
+            columns={itemColumns}
+            allowAdd={false}
+            allowDelete={false}
+            showTotals
+            showWrapToggle
+            lockedReason={lockedFor('항목')}
+            onDirtyChange={trackDirty('항목')}
+            onBatchSave={saveItems}
+          />
+          <BatchGridCard<CriteriaGate>
+            title="관문"
+            titleContent={<IxBadge color="gray" text={`${criteria.관문.length}개`} />}
+            items={criteria.관문}
+            rowKey={(row) => row.id}
+            columns={gateColumns}
+            allowAdd={false}
+            allowDelete={false}
+            lockedReason={lockedFor('관문')}
+            onDirtyChange={trackDirty('관문')}
+            onBatchSave={saveGates}
+          />
 
           <BatchGridCard<LimitRow>
             title="한도"
@@ -488,6 +558,8 @@ export function CriteriaPage() {
             columns={limitColumns}
             allowAdd={false}
             allowDelete={false}
+            lockedReason={lockedFor('한도')}
+            onDirtyChange={trackDirty('한도')}
             onBatchSave={saveLimits}
           />
         </>
