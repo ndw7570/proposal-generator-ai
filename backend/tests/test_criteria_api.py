@@ -22,10 +22,13 @@ REPLY = {
 
 
 class FakeClient:
-    def __init__(self, reply: str | None = None):
+    def __init__(self, reply: str | None = None, error: Exception | None = None):
         self.reply = reply if reply is not None else json.dumps(REPLY, ensure_ascii=False)
+        self.error = error
 
     def complete(self, system, user):
+        if self.error:
+            raise self.error
         return self.reply
 
 
@@ -36,7 +39,7 @@ def hwpx(text: str) -> bytes:
     return buf.getvalue()
 
 
-def make(tmp_path, with_file=True, reply=None):
+def make(tmp_path, with_file=True, reply=None, error=None):
     def handler(request):
         return httpx.Response(200, content=hwpx("평가항목 배점 수행계획 60 창의성 40"))
 
@@ -46,12 +49,15 @@ def make(tmp_path, with_file=True, reply=None):
                           파일=[RemoteFile(이름="공고문.hwpx", 주소="https://f/p", 구분="공고문")]))
     app = create_app(client=FakeClient(), tmp_root=tmp_path, store=store,
                      criteria_repo=CriteriaRepo(tmp_path / "criteria.sqlite3"),
-                     criteria_client=FakeClient(reply), criteria_writes_layers=False)
+                     criteria_client=FakeClient(reply, error), criteria_writes_layers=False)
     return TestClient(app)
 
 
-def draft(client, scope="본사업"):
-    return client.post("/api/criteria/draft", json={"공고ID": PID, "범위": scope})
+def draft(client, scope="본사업", overwrite=None):
+    body = {"공고ID": PID, "범위": scope}
+    if overwrite is not None:
+        body["overwrite"] = overwrite
+    return client.post("/api/criteria/draft", json=body)
 
 
 def fixed(body: dict) -> dict:
@@ -141,3 +147,77 @@ def test_put_slash_scope_in_body_is_422(tmp_path):
     client = make(tmp_path)
     body = draft(client).json() | {"범위": "a/b"}
     assert client.put(f"/api/criteria/{PID}/본사업", json=body).status_code == 422
+
+
+def confirm(client, 확정일="2026-12-17"):
+    return client.post(f"/api/criteria/{PID}/본사업/confirm", json={"확정자": "검토자A", "확정일": 확정일})
+
+
+def test_draft_on_existing_scope_is_409_without_overwrite(tmp_path):
+    client = make(tmp_path)
+    body = fixed(draft(client).json())
+    client.put(f"/api/criteria/{PID}/본사업", json=body | {"요구": body["요구"] + [
+        {"번호": "R02", "문장": "사람이 더함", "출처": "공고 3장", "담당": "S2", "관문": [], "삭제": False}]})
+    r = draft(client)
+    assert r.status_code == 409
+    assert r.json() == {"detail": "이미 기준표가 있습니다. 덮어쓰려면 overwrite=true"}
+    assert len(client.get(f"/api/criteria/{PID}/본사업").json()["요구"]) == 2
+
+
+def test_draft_overwrite_after_confirm_numbers_after_highest(tmp_path):
+    client = make(tmp_path)
+    client.put(f"/api/criteria/{PID}/본사업", json=fixed(draft(client).json()))
+    assert confirm(client).status_code == 200
+    r = draft(client, overwrite=True)
+    assert r.status_code == 200
+    assert (r.json()["판"], r.json()["상태"]) == (2, "초안")
+    assert [q["번호"] for q in r.json()["요구"]] == ["R02"]
+
+
+def test_put_dropping_number_is_422(tmp_path):
+    client = make(tmp_path)
+    body = draft(client).json()
+    r = client.put(f"/api/criteria/{PID}/본사업", json=body | {"요구": []})
+    assert r.status_code == 422
+    assert "R01" in r.json()["detail"]
+
+
+def test_put_duplicate_gate_ids_is_422(tmp_path):
+    client = make(tmp_path)
+    body = draft(client).json()
+    gate = body["관문"][0]
+    assert gate["id"] == "G1-1"
+    assert client.put(f"/api/criteria/{PID}/본사업", json=body | {"관문": [gate, gate]}).status_code == 422
+
+
+def test_confirm_twice_is_422(tmp_path):
+    client = make(tmp_path)
+    client.put(f"/api/criteria/{PID}/본사업", json=fixed(draft(client).json()))
+    confirm(client)
+    r = confirm(client)
+    assert r.status_code == 422
+    assert r.json()["detail"]["failures"] == ["이미 확정된 판이다"]
+
+
+def test_confirm_bad_date_is_422(tmp_path):
+    client = make(tmp_path)
+    client.put(f"/api/criteria/{PID}/본사업", json=fixed(draft(client).json()))
+    r = confirm(client, "12/17/2026")
+    assert r.status_code == 422
+    assert r.json()["detail"]["failures"] == ["확정일이 YYYY-MM-DD 날짜가 아니다"]
+
+
+def test_scope_dot_names_rejected_and_whitespace_stripped(tmp_path):
+    client = make(tmp_path)
+    for bad in (".", "..", " .. "):
+        assert draft(client, bad).status_code == 422
+    r = draft(client, "  본사업  ")
+    assert r.status_code == 200 and r.json()["범위"] == "본사업"
+    body = r.json() | {"범위": " 본사업"}
+    assert client.put(f"/api/criteria/{PID}/%20본사업", json=body).status_code == 422
+
+
+def test_draft_llm_network_error_is_502(tmp_path):
+    r = draft(make(tmp_path, error=httpx.ConnectTimeout("시간 초과")))
+    assert r.status_code == 502
+    assert "시간 초과" in r.json()["detail"]

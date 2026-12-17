@@ -1,6 +1,7 @@
 import tempfile
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -11,12 +12,15 @@ from ..rubric import Rubric
 from ..store import NoticeStore, StoreBusy
 from .draft import draft_criteria
 from .model import Criteria, exit_failures
-from .repo import ConfirmBlocked, CriteriaRepo
+from .repo import ConfirmBlocked, CriteriaRepo, ScopeExists
+
+SCOPE_EXISTS = "이미 기준표가 있습니다. 덮어쓰려면 overwrite=true"
 
 
 class DraftRequest(BaseModel):
     공고ID: str
     범위: str
+    overwrite: bool = False
 
 
 class ConfirmRequest(BaseModel):
@@ -24,11 +28,15 @@ class ConfirmRequest(BaseModel):
     확정일: str
 
 
-def _check_scope(scope: str) -> None:
-    if not scope.strip():
+def _check_scope(scope: str) -> str:
+    stripped = scope.strip()
+    if not stripped:
         raise HTTPException(422, "신청 범위가 비어 있습니다")
-    if "/" in scope:
+    if stripped in (".", ".."):
+        raise HTTPException(422, "신청 범위로 . 이나 .. 은 쓸 수 없습니다")
+    if "/" in stripped:
         raise HTTPException(422, "신청 범위에는 / 를 쓸 수 없습니다")
+    return stripped
 
 
 def make_criteria_router(repo: CriteriaRepo, store: NoticeStore, client: LLMClient, write_layers: bool,
@@ -52,7 +60,9 @@ def make_criteria_router(repo: CriteriaRepo, store: NoticeStore, client: LLMClie
     @router.post("/draft")
     def draft(body: DraftRequest) -> Criteria:
         check_id(body.공고ID)
-        _check_scope(body.범위)
+        scope = _check_scope(body.범위)
+        if not body.overwrite and repo.latest(body.공고ID, scope) is not None:
+            raise HTTPException(409, SCOPE_EXISTS)
         try:
             with store.lock(body.공고ID):
                 files = store.files(body.공고ID)
@@ -63,10 +73,15 @@ def make_criteria_router(repo: CriteriaRepo, store: NoticeStore, client: LLMClie
         except StoreBusy as e:
             raise HTTPException(409, str(e))
         try:
-            drafted = draft_criteria(client, text, rubrics, body.공고ID, body.범위, write_layers)
+            drafted = draft_criteria(client, text, rubrics, body.공고ID, scope, write_layers)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"공고용 AI 호출에 실패했습니다 ({type(e).__name__}): {e}")
         except ValueError as e:
             raise HTTPException(502, str(e))
-        return repo.save(drafted)
+        try:
+            return repo.save_draft(drafted, body.overwrite)
+        except ScopeExists:
+            raise HTTPException(409, SCOPE_EXISTS)
 
     @router.get("/{notice_id}")
     def scopes(notice_id: str) -> dict:
@@ -92,11 +107,14 @@ def make_criteria_router(repo: CriteriaRepo, store: NoticeStore, client: LLMClie
     @router.put("/{notice_id}/{scope}")
     def replace(notice_id: str, scope: str, body: Criteria) -> Criteria:
         check_id(notice_id)
-        _check_scope(scope)
-        _check_scope(body.범위)
+        if _check_scope(scope) != scope:
+            raise HTTPException(422, "신청 범위 앞뒤에 공백을 둘 수 없습니다")
         if body.공고ID != notice_id or body.범위 != scope:
             raise HTTPException(422, "경로와 본문의 공고ID · 범위가 다릅니다")
-        return repo.save(body)
+        try:
+            return repo.save(body)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
 
     @router.post("/{notice_id}/{scope}/confirm")
     def confirm(notice_id: str, scope: str, body: ConfirmRequest) -> Criteria:
