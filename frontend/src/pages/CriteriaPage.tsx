@@ -385,6 +385,10 @@ export function CriteriaPage() {
   }
 
   function chooseScope(target: string) {
+    if (dirtyGrid !== null) {
+      setError(UNSAVED_REASON);
+      return;
+    }
     setScope(target);
     setError(null);
     void load(target);
@@ -417,7 +421,7 @@ export function CriteriaPage() {
               value={scope}
               onChange={chooseScope}
               placeholder="범위"
-              disabled={scopes.length === 0}
+              disabled={scopes.length === 0 || unsaved}
               size="xsmall"
               width="160px"
               ariaLabel="범위"

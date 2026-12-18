@@ -54,8 +54,9 @@ class CriteriaRepo:
         with self._connect() as conn:
             row = _latest_row(conn, c.공고ID, c.범위)
             previous = Criteria.model_validate_json(row["본문"]).요구 if row else []
-            _check_numbers(previous, c.요구, _highest_used(conn, c.공고ID, c.범위))
-            saved = _store(conn, row, c)
+            _check_numbers(previous, c.요구)
+            numbered = _number_new_rows(previous, c.요구, _highest_used(conn, c.공고ID, c.범위))
+            saved = _store(conn, row, c.model_copy(update={"요구": numbered}))
             conn.commit()
         return saved
 
@@ -170,7 +171,21 @@ def _reserve(conn, c: Criteria):
     )
 
 
-def _check_numbers(previous: list[Requirement], incoming: list[Requirement], highest_used: int):
+def _number_new_rows(previous: list[Requirement], incoming: list[Requirement], highest_used: int) -> list[Requirement]:
+    old = {r.번호 for r in previous}
+    fresh = {r.번호 for r in incoming if r.번호 not in old and _number_value(r.번호) > highest_used}
+    next_number = max([highest_used, *(_number_value(n) for n in fresh)])
+    numbered = []
+    for r in incoming:
+        if r.번호 in old or r.번호 in fresh:
+            numbered.append(r)
+        else:
+            next_number += 1
+            numbered.append(r.model_copy(update={"번호": _format_number(next_number)}))
+    return numbered
+
+
+def _check_numbers(previous: list[Requirement], incoming: list[Requirement]):
     numbers = [r.번호 for r in incoming]
     for n in numbers:
         _number_value(n)
@@ -183,9 +198,6 @@ def _check_numbers(previous: list[Requirement], incoming: list[Requirement], hig
         raise ValueError("이전 판의 요구 문장 번호가 빠졌다(지우려면 삭제 표시): " + ", ".join(missing))
     if [n for n in numbers if n in old] != old:
         raise ValueError("이전 요구 문장 번호의 순서가 바뀌었다")
-    reused = [n for n in numbers if n not in old and _number_value(n) <= highest_used]
-    if reused:
-        raise ValueError(f"새 요구 문장 번호는 {_format_number(highest_used)} 보다 커야 한다: " + ", ".join(reused))
 
 
 def _is_date(text: str) -> bool:

@@ -104,12 +104,21 @@ def test_save_rejects_duplicate_numbers(tmp_path):
         repo.save(with_reqs(base, req("R01"), req("R02"), req("R03"), req("R03", "b")))
 
 
-def test_save_rejects_new_number_not_above_highest(tmp_path):
+def test_save_renumbers_new_rows_above_highest(tmp_path):
     repo = CriteriaRepo(tmp_path / "c.sqlite3")
     base = valid("PBLN_1", "x")
     repo.save(with_reqs(base, req("R01"), req("R03")))
-    with pytest.raises(ValueError, match="R02"):
-        repo.save(with_reqs(base, req("R01"), req("R02"), req("R03")))
+    saved = repo.save(with_reqs(base, req("R01"), req("R02", "새"), req("R03")))
+    assert [(r.번호, r.문장) for r in saved.요구] == [("R01", "a"), ("R04", "새"), ("R03", "a")]
+
+
+def test_new_row_after_empty_overwritten_draft_gets_next_free_number(tmp_path):
+    repo = CriteriaRepo(tmp_path / "c.sqlite3")
+    base = valid("PBLN_1", "x")
+    repo.save(with_reqs(base, req("R01"), req("R02")))
+    repo.save_draft(with_reqs(base), overwrite=True)
+    saved = repo.save(with_reqs(base, req("R01", "새")))
+    assert [(r.번호, r.문장) for r in saved.요구] == [("R03", "새")]
 
 
 def test_save_rejects_malformed_number(tmp_path):
@@ -153,8 +162,8 @@ def test_overwrite_draft_in_place_still_reserves_numbers(tmp_path):
     assert emptied.판 == 1 and emptied.요구 == []
     again = repo.save_draft(with_reqs(base, req("R01")), overwrite=True)
     assert [r.번호 for r in again.요구] == ["R04"]
-    with pytest.raises(ValueError):
-        repo.save(with_reqs(base, req("R04"), req("R02")))
+    saved = repo.save(with_reqs(base, req("R04"), req("R02")))
+    assert [r.번호 for r in saved.요구] == ["R04", "R05"]
 
 
 def test_confirm_twice_is_blocked(tmp_path):
