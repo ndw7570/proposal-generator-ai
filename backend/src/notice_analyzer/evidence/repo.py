@@ -112,20 +112,23 @@ class EvidenceRepo:
 
     def unpin(self, 공고ID: str, 범위: str, R: str, card_id: str) -> None:
         with self._connect() as conn:
-            conn.execute("DELETE FROM pins WHERE 공고ID=? AND 범위=? AND R=? AND card_id=?", (공고ID, 범위, R, card_id))
+            deleted = conn.execute("DELETE FROM pins WHERE 공고ID=? AND 범위=? AND R=? AND card_id=?",
+                                   (공고ID, 범위, R, card_id)).rowcount
             conn.commit()
+        if not deleted:
+            raise LookupError(f"{R} 에 고정한 {card_id} 가 없다")
 
     def pins(self, 공고ID: str, 범위: str) -> list[Pin]:
         with self._connect() as conn:
             rows = conn.execute("SELECT R, card_id, 가리기 FROM pins WHERE 공고ID=? AND 범위=? ORDER BY R, card_id",
                                 (공고ID, 범위)).fetchall()
-        return [Pin(R=r, card_id=c, 가리기=bool(m)) for r, c, m in rows]
+        cases = {c.id: c for c in self.cases()}
+        return [Pin(R=r, card_id=c, 가리기=bool(m) or (c in cases and cases[c].실명허락 != "예")) for r, c, m in rows]
 
 
 def exit_failures(repo: EvidenceRepo, 공고ID: str, 범위: str, requirements: list[Requirement]) -> list[str]:
     pins = repo.pins(공고ID, 범위)
     product_ids = {p.id for p in repo.products()}
-    cases = {c.id: c for c in repo.cases()}
     failures = []
     for req in (r for r in requirements if not r.삭제):
         pinned = [p.card_id for p in pins if p.R == req.번호]
@@ -134,8 +137,4 @@ def exit_failures(repo: EvidenceRepo, 공고ID: str, 범위: str, requirements: 
             failures.append(f"{req.번호}({req.담당}): 제품 카드를 고정하거나 「근거 없음」으로 표시하세요")
         if req.담당 in EVIDENCE_ITEMS and not none and not pinned:
             failures.append(f"{req.번호}({req.담당}): 근거를 고정하거나 「근거 없음」으로 표시하세요")
-    for p in pins:
-        card = cases.get(p.card_id)
-        if card and card.실명허락 != "예" and not p.가리기:
-            failures.append(f"{p.R}: {p.card_id} 고객 이름 가리기가 꺼져 있습니다(실명 허락이 「예」가 아님)")
     return failures

@@ -16,6 +16,7 @@ NOT_CONFIRMED = "1단계 세부 기준표를 먼저 확정하세요"
 class CaseView(CaseCard):
     확인사유: list[str]
     초안문장: str
+    초안효과: str
 
 
 class ProductView(ProductCard):
@@ -44,7 +45,8 @@ class PinRequest(BaseModel):
 
 
 def _case_view(card: CaseCard, today: date) -> CaseView:
-    return CaseView(**card.model_dump(), 확인사유=check_reasons(card, today), 초안문장=mask(card.주장, card))
+    return CaseView(**card.model_dump(), 확인사유=check_reasons(card, today), 초안문장=mask(card.주장, card),
+                    초안효과=mask(card.효과수치, card))
 
 
 def make_evidence_router(repo: EvidenceRepo, criteria: CriteriaRepo, today: Callable[[], date] = date.today) -> APIRouter:
@@ -121,7 +123,11 @@ def make_evidence_router(repo: EvidenceRepo, criteria: CriteriaRepo, today: Call
 
     @router.delete("/{notice_id}/{scope}/pins")
     def unpin(notice_id: str, scope: str, R: str, card_id: str) -> list[Pin]:
-        repo.unpin(notice_id, scope, R, card_id)
+        requirement(notice_id, scope, R)
+        try:
+            repo.unpin(notice_id, scope, R, card_id)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
         return repo.pins(notice_id, scope)
 
     @router.get("/{notice_id}/{scope}/exit")

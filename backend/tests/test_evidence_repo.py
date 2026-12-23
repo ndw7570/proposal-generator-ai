@@ -77,8 +77,12 @@ def test_exit_failures(repo):
     assert exit_failures(repo, "PB-1", "범위", REQS) == []
 
 
-def test_exit_flags_unmasked_pin_after_permission_change(repo):
-    repo.pin("PB-1", "범위", "R10", "P-01")
+def test_unpin_missing_pin_fails(repo):
+    with pytest.raises(LookupError):
+        repo.unpin("PB-1", "범위", "R16", "AA-01")
+
+
+def test_masking_follows_current_permission(repo):
     repo.pin("PB-1", "범위", "R16", "AA-02")
     repo.upsert_cards([CASES[1].model_copy(update={"실명허락": "모름"})], [])
-    assert exit_failures(repo, "PB-1", "범위", REQS) == ["R16: AA-02 고객 이름 가리기가 꺼져 있습니다(실명 허락이 「예」가 아님)"]
+    assert repo.pins("PB-1", "범위")[0].가리기 is True

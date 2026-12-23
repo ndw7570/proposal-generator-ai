@@ -28,13 +28,17 @@ def _squash(text: str) -> str:
     return re.sub(r"[^0-9a-z가-힣]", "", COMPANY_MARKS.sub("", text).lower())
 
 
+def _company(name: str) -> str:
+    return _squash(COMPANY_MARKS.sub("", name).split()[0]) if name.split() else ""
+
+
 def _overlaps(a: list[str], b: list[str]) -> bool:
     return any(x and y and (x in y or y in x) for x in map(_squash, a) for y in map(_squash, b))
 
 
 def score_case(card: CaseCard, ctx: Context) -> tuple[int, list[str]]:
     points: list[tuple[int, str]] = []
-    if ctx.고객 and card.고객 and _overlaps([card.고객], [ctx.고객]):
+    if ctx.고객 and card.고객 and _company(card.고객) == _company(ctx.고객):
         points.append((3, "같은 고객 +3"))
     same_type = _overlaps(card.문제유형, ctx.문제유형)
     if same_type and _overlaps(card.공정, ctx.공정):

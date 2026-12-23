@@ -64,6 +64,7 @@ def test_cards_show_check_reasons_and_masked_sentence(setup):
     case = body["cases"][0]
     assert case["확인사유"] == ["수치 증빙 없음"]
     assert case["초안문장"] == "사출 A사 라인 개선"
+    assert case["초안효과"] == "3% → 1%"
     assert body["products"][0]["구분명"] == "판매·개발 중"
 
 
@@ -85,6 +86,7 @@ def test_flow_candidates_pin_none_exit(setup):
     assert client.put(f"{BASE}/requirements/R01", json={"근거없음": True, "문제유형": []}).status_code == 200
     assert client.get(f"{BASE}/exit").json() == []
     assert client.delete(f"{BASE}/pins", params={"R": "R02", "card_id": "AA-01"}).json() == []
+    assert client.delete(f"{BASE}/pins", params={"R": "R02", "card_id": "AA-01"}).status_code == 404
 
 
 def test_pin_errors(setup):

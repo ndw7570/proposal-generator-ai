@@ -53,3 +53,10 @@ def test_same_product_candidates_by_any_name():
     assert same_product_candidates("recipe ai", products) == ["P-1"]
     assert same_product_candidates("생산조건 최적화AI", products) == ["P-1"]
     assert same_product_candidates("Vision.AI", products) == []
+
+
+def test_same_customer_needs_same_name_not_substring():
+    ctx = Context(고객="LG화학")
+    assert score_case(case("A-1", 고객="LG"), ctx)[0] == 0
+    assert score_case(case("A-2", 고객="(주)LG화학"), ctx)[0] == 3
+    assert score_case(case("A-3", 고객="LG화학 여수공장"), ctx)[0] == 3

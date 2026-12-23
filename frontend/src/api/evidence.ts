@@ -17,6 +17,7 @@ export interface CaseCardView {
   확인상태: string;
   확인사유: string[];
   초안문장: string;
+  초안효과: string;
 }
 
 export interface ProductCardView {
