@@ -19,6 +19,8 @@ from notice_analyzer.llm import parse_json_reply
 
 TARGET_LINES = (467, 557)
 CUSTOMER_LINES = (23, 466)
+PLAN_LINES = [(467, 696), (1280, 1490)]
+TARGET_VALUE_LINES = (1491, 1525)
 SECTION_TITLE = "Ⅱ-1 AI 응용제품 신속 상용화 계획 - 구현 범위 · 연차별 방안"
 ASSIGNED = ["R06", "R09", "R10", "R22", "R23", "R24", "R26", "R27", "R28", "R29", "R30", "R31", "R32"]
 CHUNK_CHARS = 8000
@@ -85,54 +87,97 @@ def layer_conditions(criteria_md: str) -> str:
     return "\n".join(found)
 
 
-def build_ledger(model: LocalModel, customer_text: str) -> list[dict]:
-    system = (
-        "너는 고객 자료에서 사업계획서 빈칸 값을 뽑는다. 자료에 그대로 있는 값만 뽑는다. 지어내지 않는다. "
-        "JSON 객체 하나로만 답한다."
-    )
+LEDGER_SYSTEM = "너는 자료에서 사업계획서 빈칸 값을 뽑는다. 자료에 그대로 있는 것만 뽑는다. 지어내지 않는다. JSON 객체 하나로만 답한다."
+NL = "\n"
+
+
+def _chunks(text: str):
+    for start in range(0, len(text), CHUNK_CHARS):
+        yield text[start: start + CHUNK_CHARS]
+
+
+def _extract_current(model: LocalModel, text: str) -> list[dict]:
     rows: list[dict] = []
-    for start in range(0, len(customer_text), CHUNK_CHARS):
-        chunk = customer_text[start: start + CHUNK_CHARS]
-        reply = model.ask_json(system, (
-            "아래 고객 자료에서 고객 현황 숫자(규모 · 생산량 · 인력 · 시간 · 편차 · 품질 값 등)와 "
-            "고객의 공정 문제를 뽑아라.\n"
-            '형식: {"values":[{"name":"빈칸 이름","value":"값","unit":"단위","quote":"원문 한 줄"}],'
-            '"problems":[{"text":"문제 한 문장","quote":"원문 한 줄"}]}\n\n' + chunk
+    for chunk in _chunks(text):
+        reply = model.ask_json(LEDGER_SYSTEM, (
+            "아래는 고객 자료다. 고객의 지금 현황 숫자와 고객 공정 문제만 뽑아라. 목표 · 계획 값은 뽑지 않는다.\n"
+            "숫자마다 뜻(기준값 / 증가분 / 기타)과 단위를 원문 그대로 남기고, 공정 · 설비 · 지표 이름은 원문 용어 그대로 쓴다.\n"
+            '형식: {"values":[{"name":"원문 용어로 쓴 빈칸 이름","value":"값","unit":"원문 단위","meaning":"기준값|증가분|기타","quote":"원문 한 줄"}],'
+            '"problems":[{"text":"원문 용어로 쓴 문제 한 문장","quote":"원문 한 줄"}]}\n\n' + chunk
         ))
-        rows.extend({"kind": "value", **v} for v in reply.get("values", []))
-        rows.extend({"kind": "problem", **p} for p in reply.get("problems", []))
-    values = [r for r in rows if r["kind"] == "value"]
-    problems = [r for r in rows if r["kind"] == "problem"]
-    for n, r in enumerate(values, 1):
-        r["id"] = f"B-{n:02d}"
-    for n, r in enumerate(problems, 1):
-        r["id"] = f"문제{n}"
-    return values + problems
+        rows.extend({"kind": "현황", **v} for v in reply.get("values", []))
+        rows.extend({"kind": "문제", **v} for v in reply.get("problems", []))
+    return rows
+
+
+def _extract_plan(model: LocalModel, text: str) -> list[dict]:
+    rows: list[dict] = []
+    for chunk in _chunks(text):
+        reply = model.ask_json(LEDGER_SYSTEM, (
+            "아래는 우리 컨소시엄의 사업 구상이다. 계획 빈칸을 뽑아라: 실행 항목(무엇을 구축 · 개발하나), 수행기관, 연차, "
+            "산출물, 인프라 · 장비, 제외 범위. 자료에 없는 실행 항목을 만들지 않는다. 용어는 원문 그대로 쓴다.\n"
+            '형식: {"items":[{"type":"실행|산출물|인프라|제외","text":"원문 용어로 쓴 내용","org":"수행기관(없으면 빈 문자열)",'
+            '"year":"1년차|2년차|전체","quote":"원문 한 줄"}]}\n\n' + chunk
+        ))
+        rows.extend({"kind": "계획", **v} for v in reply.get("items", []))
+    return rows
+
+
+def _extract_targets(model: LocalModel, text: str) -> list[dict]:
+    reply = model.ask_json(LEDGER_SYSTEM, (
+        "아래는 담당자가 정한 성과지표 표다. 지표마다 이름, 단위, 기준값, 목표값, 연차를 원문 그대로 뽑아라.\n"
+        '형식: {"targets":[{"name":"지표 이름","unit":"단위","baseline":"기준값(없으면 빈 문자열)","target":"목표값","year":"연차","quote":"원문 한 줄"}]}\n\n' + text
+    ))
+    return [{"kind": "목표", **v} for v in reply.get("targets", [])]
+
+
+def build_ledger(model: LocalModel, source: Path) -> list[dict]:
+    rows = _extract_current(model, lines(source, CUSTOMER_LINES))
+    rows += _extract_plan(model, NL.join(lines(source, span) for span in PLAN_LINES))
+    rows += _extract_targets(model, lines(source, TARGET_VALUE_LINES))
+    counters: dict[str, int] = {}
+    prefixes = {"현황": "B", "계획": "C", "목표": "T", "문제": "문제"}
+    for r in rows:
+        prefix = prefixes[r["kind"]]
+        counters[prefix] = counters.get(prefix, 0) + 1
+        r["id"] = f"{prefix}{counters[prefix]}" if prefix == "문제" else f"{prefix}-{counters[prefix]:02d}"
+    return rows
+
+
+def _ledger_text(ledger: list[dict], kind: str, fields: list[str]) -> str:
+    return NL.join(r["id"] + " | " + " | ".join(str(r.get(f, "")) for f in fields) for r in ledger if r["kind"] == kind)
+
+
+DRAFT_RULES = """규칙(꼭 지킨다):
+5-1 필수 요소 순서로 쓴다: 구축 범위(포함과 제외), 데이터 수집 위치·유형·주기, 연동 시스템, 연차 단계, 산출물, 문제 ↔ 실행 짝. 배정 요구 문장마다 답하는 문장을 쓰고 끝에 (R번호)를 단다. 사업 구상(C-)에 답할 거리가 없는 요구는 지어내지 말고 "제외 범위" 문단에 "제외 + 이유"로 쓰고 (R번호)를 단다.
+5-1a 실행 항목 · 기관 역할 · 일정 · 산출물 · 인프라는 사업 구상(C-) 줄에 있는 것만 쓰고, 실행 항목마다 끝에 (수행기관)과 [근거 C-xx]를 단다. 목표값은 "목표"라고 밝히고 [근거 T-xx]를 단다. 현황값은 [근거 B-xx]를 단다. 숫자 뜻(기준값 / 증가분 / 목표값)과 단위는 장부 그대로 쓴다.
+5-1b 고객 공정 · 설비 · 지표 이름은 장부의 원문 용어 그대로 쓴다. 공고 말로 바꾸지 않는다.
+5-2 숫자가 있는 문장에는 [근거 id]를 단다. 근거가 없으면 숫자 대신 NEEDS DATA 라고 쓴다.
+5-3 범위는 포함과 제외를 함께, 차별성은 "일반 ~와 달리"로 쓴다.
+5-4 실행 항목마다 어떤 고객 문제를 푸는지 (문제n)으로 가리킨다. 문제 목록에 맞는 것이 없으면 달지 않는다.
+5-5 같은 단계 이름을 기능 · 일정 · 산출물에 똑같이 쓴다.
+5-6 과장어, 같은 문구 반복, 사업 구상에 없는 인력 감축 표현을 쓰지 않는다. 같은 목표치를 두 번 쓰지 않는다.
+5-8 요구 문장과 무관한 문장으로 분량을 채우지 않는다.
+5-9 제품은 제품 카드 대표 이름만, 한 줄 설명을 첫 문장으로. X- 는 "개발 경험"으로, Q- 는 참여기관 이름과 함께 쓴다. 효과 수치는 사례 카드(DS-)에서만 가져온다."""
 
 
 def draft_section(model: LocalModel, reqs: dict[str, str], layers: str, ledger: list[dict],
                   cards_md: str, products_md: str) -> str:
-    system = "너는 정부 지원사업 계획서의 한 장을 쓰는 작성자다. 한국어 개조식 문단으로 쓴다."
-    values = "\n".join(f"{r['id']} | {r['name']} | {r['value']} {r.get('unit', '')}" for r in ledger if r["kind"] == "value")
-    problems = "\n".join(f"{r['id']} | {r['text']}" for r in ledger if r["kind"] == "problem")
-    rules = """규칙(꼭 지킨다):
-5-1 필수 요소 순서로 문단을 만든다: 구축 범위(포함과 제외), 데이터 수집 위치·유형·주기, 연동 시스템, 연차 단계, 산출물, 문제 ↔ 실행 짝. 아래 요구 문장마다 답하는 문장을 하나 이상 쓰고 그 문장 끝에 (R번호)를 붙인다.
-5-2 숫자가 있는 문장에는 [근거 id] 를 붙인다. id 는 아래 빈칸 장부(B-xx) 또는 근거 카드 · 제품 카드 id(DS-xx, P-xx, X-xx, Q-xx)만 쓴다. 근거가 없으면 숫자 대신 NEEDS DATA 라고 쓴다. 숫자를 지어내지 않는다.
-5-3 범위는 포함과 제외를 함께 쓴다. 차별성은 "일반 ~와 달리"로 쓴다.
-5-4 실행 항목마다 어떤 고객 문제를 푸는지 (문제n) 으로 가리킨다.
-5-5 같은 단계 이름을 기능 · 일정 · 산출물에 똑같이 쓴다.
-5-6 과장어(극대화, 근본적으로, 보장, 업계 최고 등)와 같은 문구 반복을 쓰지 않는다.
-5-8 요구 문장과 무관한 문장으로 분량을 채우지 않는다.
-5-9 제품은 제품 카드의 대표 이름만 쓰고 한 줄 설명을 첫 문장으로 쓴다. 제품 수치가 목표치면 "목표"라고 밝힌다. X- 는 "개발 경험", Q- 는 참여기관 이름과 함께 쓴다. 효과 수치는 사례 카드에서 가져온다."""
-    user = (
-        f"장 제목: {SECTION_TITLE}\n\n{rules}\n\n"
-        "배정 요구 문장:\n" + "\n".join(f"{k} {v}" for k, v in reqs.items()) +
-        f"\n\n세부 기준표 층 기준(이 장이 맞춰야 할 것):\n{layers}\n\n"
-        f"빈칸 장부(고객 숫자):\n{values}\n\n고객 문제 목록:\n{problems}\n\n"
-        f"근거 카드:\n{cards_md}\n\n제품 카드:\n{products_md}\n\n"
-        "이 장의 본문만 markdown 으로 써라."
-    )
-    return model.ask(system, user)
+    system = "너는 정부 지원사업 계획서의 한 장을 쓰는 작성자다. 양식 문체(◦ 큰 항목, - 세부 항목, 개조식 명사형 끝맺음)로 쓴다."
+    parts = [
+        f"장 제목: {SECTION_TITLE}",
+        DRAFT_RULES,
+        "배정 요구 문장:" + NL + NL.join(f"{k} {v}" for k, v in reqs.items()),
+        "세부 기준표 층 기준(이 장이 맞춰야 할 것):" + NL + layers,
+        "사업 구상(계획 빈칸):" + NL + _ledger_text(ledger, "계획", ["type", "text", "org", "year"]),
+        "고객 현황(현황 빈칸):" + NL + _ledger_text(ledger, "현황", ["name", "value", "unit", "meaning"]),
+        "목표(담당자 확정):" + NL + _ledger_text(ledger, "목표", ["name", "unit", "baseline", "target", "year"]),
+        "고객 문제 목록:" + NL + _ledger_text(ledger, "문제", ["text"]),
+        "근거 카드:" + NL + cards_md,
+        "제품 카드:" + NL + products_md,
+        "이 장의 본문만 써라.",
+    ]
+    return model.ask(system, (NL + NL).join(parts))
 
 
 def judge_requirements(model: LocalModel, text: str, reqs: dict[str, str]) -> dict[str, str]:
@@ -198,15 +243,14 @@ def main(argv: list[str]) -> None:
     if reused_ledger:
         ledger = json.loads(reused_ledger.read_text(encoding="utf-8"))
     else:
-        ledger = build_ledger(model, lines(source, CUSTOMER_LINES))
+        ledger = build_ledger(model, source)
     (out / "ledger.json").write_text(json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
     draft = draft_section(model, reqs, layers, ledger, cards_md, products_md)
     (out / "draft.md").write_text(draft, encoding="utf-8")
     (out / "original.md").write_text(original, encoding="utf-8")
 
     known = {r["id"] for r in ledger} | set(re.findall(r"\b([A-Z]{1,2}-\d+)\b", cards_md + products_md))
-    result = {"ledger_values": sum(r["kind"] == "value" for r in ledger),
-              "ledger_problems": sum(r["kind"] == "problem" for r in ledger)}
+    result = {f"ledger_{k}": sum(r["kind"] == k for r in ledger) for k in ("현황", "계획", "목표", "문제")}
     for name, text in (("original", original), ("draft", draft)):
         numbered, unsourced, unknown = unsourced_numbers(text, known)
         verdicts = judge_requirements(model, text, reqs)
