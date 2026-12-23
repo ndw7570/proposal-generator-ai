@@ -1,8 +1,19 @@
 import { deleteJson, getJson, sendJson } from './client';
 import type { CriteriaRequirement } from './types';
 
+export interface CardState {
+  고친칸: string[];
+  충돌: Record<string, unknown>;
+}
+
+export interface LinkedCase {
+  id: string;
+  추정: boolean;
+}
+
 export interface CaseCardView {
   id: string;
+  편집: CardState;
   종류: '실적' | '사례';
   주장: string;
   출처: string;
@@ -22,13 +33,15 @@ export interface CaseCardView {
 
 export interface ProductCardView {
   id: string;
+  편집: CardState;
   대표이름: string;
   한줄설명: string;
   출처: string;
   문제유형: string[];
   출시: string;
   제품수치: string;
-  연결사례: { id: string; 추정: boolean }[];
+  연결사례: LinkedCase[];
+  확인상태: string;
   구분명: string;
 }
 
@@ -110,4 +123,12 @@ export function unpinCard(noticeId: string, scope: string, R: string, cardId: st
 
 export function fetchEvidenceExit(noticeId: string, scope: string): Promise<string[]> {
   return getJson<string[]>(`${base(noticeId, scope)}/exit`);
+}
+
+export function editCard(cardId: string, changes: Record<string, unknown>): Promise<CardState> {
+  return sendJson<CardState>('PATCH', `/api/evidence/cards/${encodeURIComponent(cardId)}`, changes);
+}
+
+export function resolveConflict(cardId: string, field: string, takeNew: boolean): Promise<CardState> {
+  return sendJson<CardState>('POST', `/api/evidence/cards/${encodeURIComponent(cardId)}/conflicts/${encodeURIComponent(field)}`, { take_new: takeNew });
 }

@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -15,7 +16,10 @@ SCHEMA = [
     " PRIMARY KEY (공고ID, 범위, R))",
     "CREATE TABLE IF NOT EXISTS pins (공고ID TEXT, 범위 TEXT, R TEXT, card_id TEXT, 가리기 INTEGER NOT NULL,"
     " PRIMARY KEY (공고ID, 범위, R, card_id))",
+    "CREATE TABLE IF NOT EXISTS card_states (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
 ]
+PROTECTED_FIELDS = {"case": ("실명허락", "확인상태"), "product": ("대표이름", "연결사례", "확인상태")}
+MODELS = {"case": CaseCard, "product": ProductCard}
 PRODUCT_ITEMS = {"S2", "S4"}
 EVIDENCE_ITEMS = {"S5"}
 
@@ -29,6 +33,11 @@ class Project(BaseModel):
 class RequirementSetting(BaseModel):
     근거없음: bool = False
     문제유형: list[str] = []
+
+
+class CardState(BaseModel):
+    고친칸: list[str] = []
+    충돌: dict[str, Any] = {}
 
 
 class Pin(BaseModel):
@@ -50,9 +59,58 @@ class EvidenceRepo:
         return closing(sqlite3.connect(self.path))
 
     def upsert_cards(self, cases: list[CaseCard], products: list[ProductCard]) -> None:
-        rows = [(c.id, "case", c.model_dump_json()) for c in cases] + [(p.id, "product", p.model_dump_json()) for p in products]
+        incoming = [("case", c) for c in cases] + [("product", p) for p in products]
         with self._connect() as conn:
-            conn.executemany("INSERT OR REPLACE INTO cards (id, kind, body) VALUES (?,?,?)", rows)
+            for kind, card in incoming:
+                body = card.model_dump(mode="json")
+                state = _state(conn, card.id)
+                existing = conn.execute("SELECT body FROM cards WHERE id=?", (card.id,)).fetchone()
+                if existing:
+                    kept = json.loads(existing[0])
+                    for field in state.고친칸:
+                        if body[field] != kept[field]:
+                            state.충돌[field] = body[field]
+                            body[field] = kept[field]
+                        else:
+                            state.충돌.pop(field, None)
+                conn.execute("INSERT OR REPLACE INTO cards (id, kind, body) VALUES (?,?,?)", (card.id, kind, json.dumps(body, ensure_ascii=False)))
+                _save_state(conn, card.id, state)
+            conn.commit()
+
+    def card_state(self, card_id: str) -> CardState:
+        with self._connect() as conn:
+            return _state(conn, card_id)
+
+    def edit_card(self, card_id: str, changes: dict[str, Any]) -> None:
+        row = self._card_row(card_id)
+        if row is None:
+            raise LookupError(f"근거 카드가 없다: {card_id}")
+        kind, body = row[0], json.loads(row[1])
+        allowed = PROTECTED_FIELDS[kind]
+        unknown = [f for f in changes if f not in allowed]
+        if unknown:
+            raise ValueError(f"고칠 수 없는 칸: {', '.join(unknown)} (고칠 수 있는 칸: {', '.join(allowed)})")
+        updated = MODELS[kind].model_validate({**body, **changes}).model_dump(mode="json")
+        with self._connect() as conn:
+            state = _state(conn, card_id)
+            state.고친칸 = [f for f in allowed if f in state.고친칸 or f in changes]
+            for field in changes:
+                state.충돌.pop(field, None)
+            conn.execute("UPDATE cards SET body=? WHERE id=?", (json.dumps(updated, ensure_ascii=False), card_id))
+            _save_state(conn, card_id, state)
+            conn.commit()
+
+    def resolve_conflict(self, card_id: str, field: str, take_new: bool) -> None:
+        with self._connect() as conn:
+            state = _state(conn, card_id)
+            if field not in state.충돌:
+                raise LookupError(f"{card_id} 의 「{field}」 에 충돌이 없다")
+            new_value = state.충돌.pop(field)
+            if take_new:
+                kind, body = conn.execute("SELECT kind, body FROM cards WHERE id=?", (card_id,)).fetchone()
+                updated = MODELS[kind].model_validate({**json.loads(body), field: new_value}).model_dump(mode="json")
+                conn.execute("UPDATE cards SET body=? WHERE id=?", (json.dumps(updated, ensure_ascii=False), card_id))
+            _save_state(conn, card_id, state)
             conn.commit()
 
     def _bodies(self, kind: str) -> list[str]:
@@ -124,6 +182,15 @@ class EvidenceRepo:
                                 (공고ID, 범위)).fetchall()
         cases = {c.id: c for c in self.cases()}
         return [Pin(R=r, card_id=c, 가리기=bool(m) or (c in cases and cases[c].실명허락 != "예")) for r, c, m in rows]
+
+
+def _state(conn, card_id: str) -> CardState:
+    row = conn.execute("SELECT body FROM card_states WHERE id=?", (card_id,)).fetchone()
+    return CardState.model_validate_json(row[0]) if row else CardState()
+
+
+def _save_state(conn, card_id: str, state: CardState) -> None:
+    conn.execute("INSERT OR REPLACE INTO card_states (id, body) VALUES (?,?)", (card_id, state.model_dump_json()))
 
 
 def exit_failures(repo: EvidenceRepo, 공고ID: str, 범위: str, requirements: list[Requirement]) -> list[str]:

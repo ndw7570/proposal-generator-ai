@@ -28,7 +28,7 @@ async function readError(path: string, response: Response): Promise<ApiError> {
   return new ApiError(response.status, detail || `${path} 요청 실패 (${response.status})`);
 }
 
-async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: BodyInit, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: BodyInit, signal?: AbortSignal): Promise<T> {
   if (isMock) return mockRequest<T>(method, path, body, signal);
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
@@ -45,7 +45,7 @@ export function postJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return request<T>('POST', path, undefined, signal);
 }
 
-export function sendJson<T>(method: 'POST' | 'PUT', path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+export function sendJson<T>(method: 'POST' | 'PUT' | 'PATCH', path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
   return request<T>(method, path, JSON.stringify(payload), signal);
 }
 

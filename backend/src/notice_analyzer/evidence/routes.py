@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import date
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -7,19 +8,21 @@ from pydantic import BaseModel
 from ..criteria.model import Requirement
 from ..criteria.repo import CriteriaRepo
 from .model import CaseCard, ProductCard, check_reasons, mask
-from .repo import EvidenceRepo, Pin, Project, RequirementSetting, exit_failures
+from .repo import CardState, EvidenceRepo, Pin, Project, RequirementSetting, exit_failures
 from .score import Candidate, Context, linked_cases, rank, recommend
 
 NOT_CONFIRMED = "1단계 세부 기준표를 먼저 확정하세요"
 
 
 class CaseView(CaseCard):
+    편집: CardState
     확인사유: list[str]
     초안문장: str
     초안효과: str
 
 
 class ProductView(ProductCard):
+    편집: CardState
     구분명: str
 
 
@@ -39,13 +42,17 @@ class Candidates(BaseModel):
     전체: list[Candidate]
 
 
+class ConflictChoice(BaseModel):
+    take_new: bool
+
+
 class PinRequest(BaseModel):
     R: str
     card_id: str
 
 
-def _case_view(card: CaseCard, today: date) -> CaseView:
-    return CaseView(**card.model_dump(), 확인사유=check_reasons(card, today), 초안문장=mask(card.주장, card),
+def _case_view(card: CaseCard, state: CardState, today: date) -> CaseView:
+    return CaseView(**card.model_dump(), 편집=state, 확인사유=check_reasons(card, today), 초안문장=mask(card.주장, card),
                     초안효과=mask(card.효과수치, card))
 
 
@@ -66,8 +73,26 @@ def make_evidence_router(repo: EvidenceRepo, criteria: CriteriaRepo, today: Call
 
     @router.get("/cards")
     def cards() -> Cards:
-        return Cards(cases=[_case_view(c, today()) for c in repo.cases()],
-                     products=[ProductView(**p.model_dump(), 구분명=p.구분) for p in repo.products()])
+        return Cards(cases=[_case_view(c, repo.card_state(c.id), today()) for c in repo.cases()],
+                     products=[ProductView(**p.model_dump(), 편집=repo.card_state(p.id), 구분명=p.구분) for p in repo.products()])
+
+    @router.patch("/cards/{card_id}")
+    def edit_card(card_id: str, body: dict[str, Any]) -> CardState:
+        try:
+            repo.edit_card(card_id, body)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return repo.card_state(card_id)
+
+    @router.post("/cards/{card_id}/conflicts/{field}")
+    def resolve_conflict(card_id: str, field: str, body: ConflictChoice) -> CardState:
+        try:
+            repo.resolve_conflict(card_id, field, body.take_new)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return repo.card_state(card_id)
 
     @router.get("/{notice_id}/{scope}/project")
     def get_project(notice_id: str, scope: str) -> Project:

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './AppShell';
 import { CriteriaPage } from '../pages/CriteriaPage';
+import { EvidenceCardsPage } from '../pages/EvidenceCardsPage';
 import { EvidencePage } from '../pages/EvidencePage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { GridLabPage } from '../pages/GridLabPage';
@@ -25,6 +26,7 @@ export function App() {
         <Route path="/plans/criteria/:noticeId" element={<CriteriaPage />} />
         <Route path="/plans/evidence/:noticeId/:scope" element={<EvidencePage />} />
         <Route path="/knowledge" element={<KnowledgePage />} />
+        <Route path="/evidence/cards" element={<EvidenceCardsPage />} />
         <Route path="/lab/grid" element={<GridLabPage />} />
         <Route path="*" element={<Navigate to="/home" replace />} />
       </Routes>

@@ -20,6 +20,7 @@ export const menuCategories: IxGnbCategory[] = [
     label: '지식',
     items: [
       { key: 'knowledge', label: '기준 문서 · 결과', href: '/knowledge' },
+      { key: 'evidence-cards', label: '근거 카드', href: '/evidence/cards' },
       { key: 'grid-lab', label: '그리드 기능 모음', href: '/lab/grid' },
     ],
   },

@@ -100,3 +100,12 @@ def test_linked_cases(setup):
     client, _ = setup
     assert client.get("/api/evidence/products/P-01/linked").json()[0]["추정"] is True
     assert client.get("/api/evidence/products/P-99/linked").status_code == 404
+
+
+def test_edit_card_and_resolve_conflict(setup):
+    client, _ = setup
+    assert client.patch("/api/evidence/cards/P-01", json={"대표이름": "Alpha AI"}).json()["고친칸"] == ["대표이름"]
+    assert client.patch("/api/evidence/cards/P-01", json={"한줄설명": "x"}).status_code == 422
+    assert client.patch("/api/evidence/cards/ZZ-9", json={"확인상태": "확인됨"}).status_code == 404
+    assert client.get("/api/evidence/cards").json()["products"][0]["편집"]["고친칸"] == ["대표이름"]
+    assert client.post("/api/evidence/cards/P-01/conflicts/대표이름", json={"take_new": True}).status_code == 404
