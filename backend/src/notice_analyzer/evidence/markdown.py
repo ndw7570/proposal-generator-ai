@@ -8,6 +8,9 @@ EMPTY = {"", "-", "없음", "원문에 없음"}
 PROBLEM_TYPES = ("제어·최적화", "분석·시각화", "예측", "인식", "기타")
 YEAR = re.compile(r"20\d{2}")
 BUNDLE = re.compile(r"([A-Z]{1,2})-(\d+)((?:·\d+)*)")
+SOURCE_NOTE = re.compile(r"\(\s*[A-Z]{2}\s+L\d[^)]*\)")
+SIDE_NOTE = re.compile(r"\([^()]*(?:원문에 없음|용도)[^()]*\)")
+PROJECT_TAG = "(과제 적용)"
 
 
 def _cells(line: str) -> list[str]:
@@ -110,6 +113,27 @@ def _linked(text: str) -> list[LinkedCase]:
     return links
 
 
+def _places(text: str) -> tuple[list[str], list[str], list[str]]:
+    cleaned = SIDE_NOTE.sub("", SOURCE_NOTE.sub("", text)).strip()
+    industries: list[str] = []
+    processes: list[str] = []
+    project: list[str] = []
+    if _value(cleaned) == "" or cleaned.startswith("원문에 없음"):
+        return industries, processes, project
+    for entry in (e.strip() for e in cleaned.split(";")):
+        if not entry:
+            continue
+        if PROJECT_TAG in entry:
+            project.append(entry.replace(PROJECT_TAG, "").strip())
+        elif " / " in entry:
+            industry, process = entry.split(" / ", 1)
+            industries.append(industry.strip())
+            processes.append(process.strip())
+        else:
+            industries.append(entry)
+    return industries, processes, project
+
+
 def load_product_cards(md: str) -> list[ProductCard]:
     cards = []
     for header, rows in _tables(md):
@@ -118,6 +142,7 @@ def load_product_cards(md: str) -> list[ProductCard]:
         for row in rows:
             f = dict(zip(header, row))
             target = _value(f.get("목표 수치 (실측 아님)", ""))
+            industries, processes, project = _places(f.get("적용 산업·공정", ""))
             memo = f"제공: {f['제공']}" if _value(f.get("제공", "")) else ""
             if _value(f.get("과제", "")):
                 memo = f"과제: {f['과제']}"
@@ -127,6 +152,7 @@ def load_product_cards(md: str) -> list[ProductCard]:
                 문제유형=[re.sub(r"\(.*?\)", "", t).strip() for t in _split(f.get("문제 유형", ""))],
                 주요기능=_value(f.get("주요 기능", "")), 핵심기술=_value(f.get("핵심 기술", "")),
                 인증=_value(f.get("인증·특허·TRL", "")), 출시=_value(f.get("출시") or f.get("상태", "")),
+                산업=industries, 공정=processes, 과제적용=project,
                 제품수치=f"목표: {target}" if target else "", 연결사례=_linked(f.get("연결 사례", "")), 메모=memo,
             ))
     return cards

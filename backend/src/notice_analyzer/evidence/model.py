@@ -46,6 +46,7 @@ class ProductCard(BaseModel):
     핵심기술: str = ""
     산업: list[str] = []
     공정: list[str] = []
+    과제적용: list[str] = []
     제품수치: str = ""
     인증: str = ""
     출시: str = ""

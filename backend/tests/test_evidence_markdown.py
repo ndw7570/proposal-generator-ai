@@ -76,3 +76,20 @@ def test_product_cards_parse_each_table_shape():
     assert cards["P-04"].출시 == "TRL5"
     assert cards["X-01"].대표이름 == "운영 Agent" and cards["X-01"].제품수치 == "목표: 정확도 95%"
     assert "마바기술" in cards["Q-01"].메모
+
+
+PLACES_MD = """| id | 대표 이름 | 한 줄 설명 | 상태 | 적용 산업·공정 | 출처 |
+|---|---|---|---|---|---|
+| P-01 | A | a | 판매 | 사출 성형 / 조건 최적화; 발효 / 충진탑 제어, 분리탑 (과제 적용) (AA L1, L2) | AA L1 |
+| P-02 | B | b | 판매 | 원문에 없음 (용도: 관제) (AA L3) | AA L3 |
+| P-03 | C | c | 판매 | 제조 현장 / 레시피 최적화 (구체 산업 원문에 없음) (AA L4) | AA L4 |
+"""
+
+
+def test_product_places_split_real_and_project_applied():
+    cards = {p.id: p for p in load_product_cards(PLACES_MD)}
+    p1 = cards["P-01"]
+    assert (p1.산업, p1.공정) == (["사출 성형"], ["조건 최적화"])
+    assert p1.과제적용 == ["발효 / 충진탑 제어, 분리탑"]
+    assert (cards["P-02"].산업, cards["P-02"].공정, cards["P-02"].과제적용) == ([], [], [])
+    assert (cards["P-03"].산업, cards["P-03"].공정) == (["제조 현장"], ["레시피 최적화"])
