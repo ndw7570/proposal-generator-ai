@@ -4,10 +4,10 @@
 
 ## 읽는 순서
 
-1. P015 `plan/specs/002-writing-flow/concept.md` - 8단계, 용어, 불변 조건 8개, 사용자 결정(6절), 범위
+1. P015 `plan/specs/002-writing-flow/concept.md` - 8단계, 용어, 불변 조건 8개, 사용자 결정(6절), 범위, 결과물 합격 기준(9절)
 2. 만들 단계의 `plan/specs/002-writing-flow/steps/0N-*.md` - 입력 · 규칙 · 끝 기준(체크 목록 = 수용 기준)
 3. P015 `plan/v2/scoring-standard.md` - 관문 G1 ~ G5, 항목 S1 ~ S9, 세 층, 세부 기준표 틀(7장), 채점 절차(8장)
-4. 4단계라면 P015 `plan/v2/evidence-design.md` (근거 카드 원본)
+4. 4단계라면 P015 `plan/v2/evidence-design.md` (근거 카드 원본: 실적·사례 카드와 제품 카드), 7단계라면 `plan/v2/precheck-design.md` (막음 / 경고 원본)
 5. 정답 세트: P015 `plan/v2/criteria/*.md` 2건(확정본)
 6. 화면: P015 `design/screens.md`, 기존 기획안 `deck/report/2026-11-23-legacy-review/all-in-one/proto/00-daesang.html`(모양만), 그리드 `design/interx/grid/ixgrid-features.md`
 7. 이 저장소: `docs/frontend.md`, `backend/src/notice_analyzer/web.py`(지금 API)
@@ -28,9 +28,11 @@ P015 경로의 뿌리는 `C:\ai-cortex\agent\projects\P015-proposal-generator-ai
 
 - 단계 열림은 서버가 판정한다. steps 의 「끝 기준」 체크 목록이 곧 판정 함수이고 수용 테스트다.
 - 숫자를 지어내지 않는다(불변 1). AI 출력에 출처가 없는 값은 NEEDS DATA 로 저장한다.
-- 요구 문장 번호(R01 …)와 근거 id(DS-01, B-01)는 고정 키다. 다시 매기지 않는다.
+- 요구 문장 번호(R01 …)와 근거 id(DS-01, P-01, X-01, Q-01, B-01)는 고정 키다. 다시 매기지 않는다.
 - 고객 자료는 기밀(S) 등급이다. 클라우드 모델 · 외부 서비스로 보내는 코드 경로가 없어야 한다(테스트로 막는다).
 - 화면은 INTERX 부품과 IXDE 토큰만(`docs/frontend.md` 「지킬 것」).
+- 7단계에서 내보내기를 막는 것은 형식 위반(분량, 양식 장·절과 필수 표, 필수 서류)뿐이다. 나머지는 경고이고 사람 판정이 있어야 내보낸다.
+- 완성 판정은 concept 9절: 대상 · 한전 두 사업을 다시 써서 원본(66 · 41.2점) 이상 + 사람 판정 "못함" 0장.
 - 만든 코드는 사람이 검토 · 시험한 뒤에만 쓴다.
 
 ## 만들 순서 (기획의 우선순위)
