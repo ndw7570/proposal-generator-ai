@@ -9,6 +9,9 @@ NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 SEQUENCE_NUMBER = re.compile(r"\d+\s*(?:년차|차년도|단계|차)")
 YEAR_HEADING = re.compile(r"^\s*[-◦*]?\s*(\d)\s*년차")
 TRAILING_PAREN = re.compile(r"\(([^()]*)\)\s*$")
+NEEDS_DATA_NOTE = re.compile(r"\s*NEEDS DATA\([^)]*\)")
+REQUIREMENT_MARK = re.compile(r"\(\s*R\d{2}")
+EXCLUSION_HEADING = re.compile(r"^\s*[-◦*]?\s*제외\s*(?:범위)?\s*:?\s*$")
 ACTION = re.compile(r"구축|개발|적용|도입|연계|구현|고도화|확보|자동화|최적화")
 GENERIC_NAMES = {"ai"}
 NEEDS_DATA = "NEEDS DATA"
@@ -41,7 +44,8 @@ def _cited_ids(line: str) -> list[str]:
 
 def _linked_ids(line: str) -> list[str]:
     in_parens = [i for m in INTERNAL_PAREN.finditer(line) for i in re.findall(ID, m.group())]
-    return list(dict.fromkeys(_cited_ids(line) + in_parens))
+    problems = [f"문제{n}" for m in INTERNAL_PAREN.finditer(line) for n in re.findall(r"문제\s?(\d+)", m.group())]
+    return list(dict.fromkeys(_cited_ids(line) + in_parens + problems))
 
 
 def strip_internal_marks(text: str) -> str:
@@ -61,11 +65,18 @@ def _number_in(number: str, source: str) -> bool:
     return re.search(rf"(?<![\d.]){re.escape(number)}(?![\d])", source) is not None
 
 
+def _name_in(name: str, squashed_source: str) -> bool:
+    if _squash(name) in squashed_source:
+        return True
+    parts = [p for p in name.split("/") if p.strip()]
+    return len(parts) > 1 and all(_squash(p) in squashed_source for p in parts)
+
+
 def _missing_terms(line: str, source: str) -> list[str]:
     body = strip_internal_marks(line).replace(NEEDS_DATA, "")
     squashed_source = _squash(source)
     names = [n for n in LATIN_NAME.findall(body) if _squash(n) not in GENERIC_NAMES]
-    missing = [n for n in names if _squash(n) not in squashed_source]
+    missing = [n for n in names if not _name_in(n, squashed_source)]
     plain_source = source.replace(",", "")
     numbers = [n.replace(",", "") for n in NUMBER.findall(SEQUENCE_NUMBER.sub("", body))]
     missing += [n for n in numbers if not _number_in(n, plain_source)]
@@ -96,7 +107,7 @@ def mark_unsupported(text: str, findings: list[Finding]) -> str:
 
 
 def _written_org(line: str, rows: list[PlanRow]) -> str | None:
-    found = TRAILING_PAREN.search(strip_internal_marks(line))
+    found = TRAILING_PAREN.search(NEEDS_DATA_NOTE.sub("", strip_internal_marks(line)))
     if not found:
         return None
     written = found.group(1).strip()
@@ -116,7 +127,8 @@ def _check_org(n: int, line: str, rows: list[PlanRow]) -> list[Finding]:
         return []
     if written is None:
         return [Finding("7-20", n, "수행기관 표시가 없다")]
-    if _squash(written) not in {_squash(o) for o in expected}:
+    allowed = {_squash(part) for o in expected for part in o.split("+")} | {_squash(NEEDS_DATA)}
+    if not {_squash(part) for part in written.split("+")} <= allowed:
         return [Finding("7-20", n, f"수행기관 「{written}」이 장부({', '.join(sorted(expected))})와 다르다")]
     return []
 
@@ -137,12 +149,20 @@ def check_plan_lines(text: str, plan: list[PlanRow]) -> list[Finding]:
     findings: list[Finding] = []
     year: str | None = None
     year_indent = 0
+    exclusion_indent: int | None = None
     for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
         if year is not None and indent <= year_indent:
             year = None
+        if exclusion_indent is not None:
+            if indent > exclusion_indent:
+                continue
+            exclusion_indent = None
+        if EXCLUSION_HEADING.match(line):
+            exclusion_indent = indent
+            continue
         heading = YEAR_HEADING.match(line)
         cited = [by_id[i] for i in _cited_ids(line) if i in by_id]
         if heading and not cited:
@@ -150,7 +170,8 @@ def check_plan_lines(text: str, plan: list[PlanRow]) -> list[Finding]:
             year_indent = indent
             continue
         if not cited:
-            if _written_org(line, []) and ACTION.search(line):
+            answers_requirement = REQUIREMENT_MARK.search(line) and not _linked_ids(line)
+            if ACTION.search(line) and (_written_org(line, []) or answers_requirement):
                 findings.append(Finding("7-19", n, "사업 구상 근거(C-) 없는 실행 줄"))
             continue
         findings += _check_org(n, line, cited)

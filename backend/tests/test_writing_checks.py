@@ -128,3 +128,36 @@ def test_parenthesis_inside_row_text_is_not_an_org():
 def test_ids_in_parentheses_are_checked_as_citations():
     found = check_citations("- 연동 대상: PLC, MES (C-01)", SOURCES)
     assert codes(found) == ["5-2"] and "MES" in found[0].message
+
+
+def test_combined_org_line_is_fine_when_each_org_is_in_cited_rows():
+    plan = [PlanRow("C-01", "실행", "수집 체계 구축", "인포트롤", "1년차"),
+            PlanRow("C-02", "실행", "서버 연계 구축", "인터엑스 + 인포트롤", "1년차")]
+    assert check_plan_lines("- 수집과 연계 (인포트롤 + 인터엑스) [근거 C-01, C-02]", plan) == []
+    found = check_plan_lines("- 수집과 연계 (인포트롤 + 군산대) [근거 C-01, C-02]", plan)
+    assert [f.code for f in found] == ["7-20"]
+
+
+def test_appended_needs_data_note_is_not_read_as_org():
+    line = "- 유량 제어 자동화 (NEEDS DATA) [근거 C-43] NEEDS DATA(근거에 없음: AIR)"
+    assert check_plan_lines(line, PLAN) == []
+
+
+def test_problem_references_count_as_sources():
+    sources = {"C-01": "수집 체계 구축", "문제32": "비드제조 AIR 압력 조절 경험치"}
+    assert check_citations("- 수집 체계로 AIR 압력 문제를 줄인다 [근거 C-01] (문제32)", sources) == []
+
+
+def test_requirement_answer_without_any_source_is_outside_plan():
+    found = check_plan_lines("- MES·SCADA·ERP 통합 연동 및 데이터 허브 구축 (R27)", PLAN)
+    assert [f.code for f in found] == ["7-19"]
+
+
+def test_slash_joined_names_are_checked_part_by_part():
+    sources = {"C-01": "수집", "문제34": "1차 이온(CA) 수지", "문제35": "1차 이온(MBE) 수지"}
+    assert check_citations("- 이온(CA/MBE) 수지 재생 [근거 C-01] (문제34, 문제35)", sources) == []
+
+
+def test_exclusion_lines_in_scope_paragraph_are_not_execution_lines():
+    text = scope_paragraph(PLAN, {"R28": "실시간 AI 스케줄링 구축 항목이 사업 구상에 없음"})
+    assert check_plan_lines(text, PLAN) == []

@@ -3,7 +3,10 @@
 고객 원문(기밀 S)이 들어간 결과는 git 밖 data/spike/<시각>/ 에만 쓰고, 화면에는 수치만 찍는다.
 모델은 .env 의 LLM_BASE_URL(로컬 Ollama)만 쓴다. 로컬 주소가 아니면 멈춘다.
 
-사용: python -I scripts/spike_local_draft.py <원문 txt> <기준표 md> <근거 카드 md> <제품 카드 md> [이전 ledger.json]
+사용: python -I scripts/spike_local_draft.py <원문 txt> <기준표 md> [이전 ledger.json]
+
+3차(2026-12-23): 범위 문단은 코드가 만들고(writing.scope), 생성 뒤 writing.checks 로 대조한다.
+계획 빈칸 중 동사 없는 실행 줄은 사람 확인(3-5) 대신 버린다. 판정은 사람이 원문 대조로 한다.
 """
 
 import json
@@ -16,19 +19,22 @@ import httpx
 
 from notice_analyzer.config import Settings
 from notice_analyzer.llm import parse_json_reply
+from notice_analyzer.writing.checks import (
+    ACTION, PlanRow, check_citations, check_internal_marks, check_plan_lines, check_tech_table,
+    mark_unsupported, parse_check_table, strip_internal_marks,
+)
+from notice_analyzer.writing.scope import scope_paragraph
 
 TARGET_LINES = (467, 557)
 CUSTOMER_LINES = (23, 466)
 PLAN_LINES = [(467, 696), (1280, 1490)]
 TARGET_VALUE_LINES = (1491, 1525)
+TECH_TABLE_LINES = (469, 475)
 SECTION_TITLE = "Ⅱ-1 AI 응용제품 신속 상용화 계획 - 구현 범위 · 연차별 방안"
 ASSIGNED = ["R06", "R09", "R10", "R22", "R23", "R24", "R26", "R27", "R28", "R29", "R30", "R31", "R32"]
 CHUNK_CHARS = 8000
 HYPE_WORDS = ["극대화", "근본적", "보장", "업계 최고", "획기적", "혁신적인", "완벽", "최초", "최고 수준"]
 PRIVATE_HOST = re.compile(r"//(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost|127\.)")
-NUMBER = re.compile(r"\d+(?:[.,]\d+)?\s*(?:%|t|ton|톤|시간|h|분|건|명|개|억|만|원|ppm|배)?")
-CITATION = re.compile(r"\[(?:근거\s*)?([A-Z]{1,2}-\d+(?:\s*,\s*[A-Z]{1,2}-\d+)*)\]")
-YEARISH = re.compile(r"^(19|20)\d{2}$")
 
 
 class LocalModel:
@@ -149,130 +155,113 @@ def _ledger_text(ledger: list[dict], kind: str, fields: list[str]) -> str:
 
 
 DRAFT_RULES = """규칙(꼭 지킨다):
-5-1 필수 요소 순서로 쓴다: 구축 범위(포함과 제외), 데이터 수집 위치·유형·주기, 연동 시스템, 연차 단계, 산출물, 문제 ↔ 실행 짝. 배정 요구 문장마다 답하는 문장을 쓰고 끝에 (R번호)를 단다. 사업 구상(C-)에 답할 거리가 없는 요구는 지어내지 말고 "제외 범위" 문단에 "제외 + 이유"로 쓰고 (R번호)를 단다.
-5-1a 실행 항목 · 기관 역할 · 일정 · 산출물 · 인프라는 사업 구상(C-) 줄에 있는 것만 쓰고, 실행 항목마다 끝에 (수행기관)과 [근거 C-xx]를 단다. 목표값은 "목표"라고 밝히고 [근거 T-xx]를 단다. 현황값은 [근거 B-xx]를 단다. 숫자 뜻(기준값 / 증가분 / 목표값)과 단위는 장부 그대로 쓴다.
+5-1 구축 범위(포함 · 제외) 문단은 이미 주어졌다. 다시 쓰지 않는다. 이어서 필수 요소 순서로 쓴다: 데이터 수집 위치·유형·주기, 연동 시스템, 연차 단계, 산출물, 인프라, AI 기술. 배정 요구 문장에 답하는 문장 끝에 (R번호)를 단다. 제외된 요구는 다시 다루지 않는다.
+5-1a 실행 항목 · 기관 역할 · 일정 · 산출물 · 인프라 · 시스템 이름은 사업 구상(C-) 줄에 있는 것만 쓰고, 그 줄의 [근거 C-xx]를 단다. 실행 항목마다 끝에 (수행기관)을 장부 값 그대로 단다. 장부에 수행기관이 비어 있으면 (NEEDS DATA)라고 쓴다. 장부에 연차가 "전체"이거나 비어 있으면 연차 아래에 두지 않는다. 목표값은 "목표"라고 밝히고 [근거 T-xx]를 단다. 현황값은 [근거 B-xx]를 단다.
 5-1b 고객 공정 · 설비 · 지표 이름은 장부의 원문 용어 그대로 쓴다. 공고 말로 바꾸지 않는다.
-5-2 숫자가 있는 문장에는 [근거 id]를 단다. 근거가 없으면 숫자 대신 NEEDS DATA 라고 쓴다.
-5-3 범위는 포함과 제외를 함께, 차별성은 "일반 ~와 달리"로 쓴다.
-5-4 실행 항목마다 어떤 고객 문제를 푸는지 (문제n)으로 가리킨다. 문제 목록에 맞는 것이 없으면 달지 않는다.
+5-2 근거 번호를 단 문장의 숫자와 영문 이름(시스템 · 장비 · 기술 이름)은 그 근거 줄에 있는 것만 쓴다. 없으면 쓰지 않는다.
+5-4 실행 항목마다 어떤 고객 문제를 푸는지 문장으로 쓴다(예: "~ 문제를 줄이기 위해"). 문제 번호는 (문제n)으로 문장 뒤에 덧붙인다. 맞는 문제가 없으면 쓰지 않는다.
 5-5 같은 단계 이름을 기능 · 일정 · 산출물에 똑같이 쓴다.
-5-6 과장어, 같은 문구 반복, 사업 구상에 없는 인력 감축 표현을 쓰지 않는다. 같은 목표치를 두 번 쓰지 않는다.
+5-6 과장어, 같은 문구 반복, 사업 구상에 없는 인력 감축 표현을 쓰지 않는다. 같은 목표치를 두 번 쓰지 않는다. 산출물이 실행 항목과 같으면 따로 늘어놓지 않는다.
 5-8 요구 문장과 무관한 문장으로 분량을 채우지 않는다.
-5-9 제품은 제품 카드 대표 이름만, 한 줄 설명을 첫 문장으로. X- 는 "개발 경험"으로, Q- 는 참여기관 이름과 함께 쓴다. 효과 수치는 사례 카드(DS-)에서만 가져온다."""
+7-21 AI 기술은 아래 체크표에서 V 인 것만 쓴다."""
 
 
-def draft_section(model: LocalModel, reqs: dict[str, str], layers: str, ledger: list[dict],
-                  cards_md: str, products_md: str) -> str:
+def confirm_plan(ledger: list[dict]) -> list[dict]:
+    return [r for r in ledger if not (r["kind"] == "계획" and r.get("type") == "실행" and not ACTION.search(r.get("text", "")))]
+
+
+def plan_rows(ledger: list[dict]) -> list[PlanRow]:
+    return [PlanRow(r["id"], r.get("type", ""), r.get("text", ""), r.get("org", ""), r.get("year", ""))
+            for r in ledger if r["kind"] == "계획"]
+
+
+def classify_requirements(model: LocalModel, reqs: dict[str, str], ledger: list[dict]) -> dict[str, str]:
+    plan_ids = {r["id"] for r in ledger if r["kind"] == "계획"}
+    reply = model.ask_json(
+        "너는 사업계획서 작성자다. 요구 문장마다 사업 구상 줄 중 답이 되는 것을 고른다. JSON 객체 하나로만 답한다.",
+        "요구 문장마다 답이 되는 사업 구상 id 를 고르고, 없으면 빈 목록과 제외 이유 한 문장(사업 구상에 무엇이 없어서 이번 범위에서 빼는지)을 써라.\n"
+        '형식: {"R06":{"ids":["C-01"],"reason":""}, ...}\n\n요구 문장:\n'
+        + NL.join(f"{k} {v}" for k, v in reqs.items())
+        + "\n\n사업 구상:\n" + _ledger_text(ledger, "계획", ["type", "text", "org", "year"]),
+    )
+    excluded = {}
+    for rid in reqs:
+        entry = reply.get(rid) or {}
+        ids = [i for i in entry.get("ids", []) if i in plan_ids]
+        if not ids:
+            excluded[rid] = entry.get("reason") or "사업 구상에 해당 실행 항목이 없어 이번 범위에서 뺀다"
+    return excluded
+
+
+def draft_body(model: LocalModel, reqs: dict[str, str], layers: str, ledger: list[dict],
+               scope: str, tech_table: str) -> str:
     system = "너는 정부 지원사업 계획서의 한 장을 쓰는 작성자다. 양식 문체(◦ 큰 항목, - 세부 항목, 개조식 명사형 끝맺음)로 쓴다."
     parts = [
         f"장 제목: {SECTION_TITLE}",
         DRAFT_RULES,
+        "이미 쓴 구축 범위 문단:" + NL + scope,
         "배정 요구 문장:" + NL + NL.join(f"{k} {v}" for k, v in reqs.items()),
         "세부 기준표 층 기준(이 장이 맞춰야 할 것):" + NL + layers,
+        "AI 기술 체크표(V = 적용):" + NL + tech_table,
         "사업 구상(계획 빈칸):" + NL + _ledger_text(ledger, "계획", ["type", "text", "org", "year"]),
         "고객 현황(현황 빈칸):" + NL + _ledger_text(ledger, "현황", ["name", "value", "unit", "meaning"]),
         "목표(담당자 확정):" + NL + _ledger_text(ledger, "목표", ["name", "unit", "baseline", "target", "year"]),
         "고객 문제 목록:" + NL + _ledger_text(ledger, "문제", ["text"]),
-        "근거 카드:" + NL + cards_md,
-        "제품 카드:" + NL + products_md,
-        "이 장의 본문만 써라.",
+        "구축 범위 다음부터 이 장의 나머지 본문만 써라.",
     ]
     return model.ask(system, (NL + NL).join(parts))
 
 
-def judge_requirements(model: LocalModel, text: str, reqs: dict[str, str]) -> dict[str, str]:
-    reply = model.ask_json(
-        "너는 사업계획서 심사위원이다. 본문이 요구 문장에 답하는지 판정한다. JSON 객체 하나로만 답한다.",
-        "요구 문장마다 판정: 정확(구체적으로 답함) / 일부(언급만) / 없음.\n"
-        '형식: {"R06":"정확", ...}\n\n요구 문장:\n' + "\n".join(f"{k} {v}" for k, v in reqs.items()) +
-        "\n\n본문:\n" + text,
-    )
-    return {r: str(reply.get(r, "판정 없음")) for r in reqs}
-
-
-def judge_linkage(model: LocalModel, text: str) -> dict:
-    return model.ask_json(
-        "너는 사업계획서 심사위원이다. JSON 객체 하나로만 답한다.",
-        "본문의 실행 항목(구축 · 개발 항목)을 세고, 그중 어떤 고객 문제를 푸는지 본문이 직접 밝힌 항목 수를 세라.\n"
-        '형식: {"items": 정수, "linked": 정수}\n\n본문:\n' + text,
-    )
-
-
-def judge_quality(model: LocalModel, original: str, draft: str) -> dict:
-    return model.ask_json(
-        "너는 사업계획서 심사위원이다. 두 본문을 같은 기준으로 견준다. JSON 객체 하나로만 답한다.",
-        "B 를 A 와 견줘 하나를 골라라: 비슷함 / 나음 / 못함. 기준: 구체성, 고객 공정 언어, 범위의 명확성, "
-        "문제-실행 연결, 과장 없음.\n"
-        '형식: {"verdict":"비슷함|나음|못함","reasons":["이유 3개 이내"]}\n\n'
-        f"A(원본):\n{original}\n\nB(새 초안):\n{draft}",
-    )
-
-
-def unsourced_numbers(text: str, known_ids: set[str]) -> tuple[int, int, list[str]]:
-    unsourced = 0
-    numbered = 0
-    for sentence in re.split(r"(?<=[.다。])\s+|\n", text):
-        cleaned = CITATION.sub("", sentence)
-        cleaned = re.sub(r"\(?R\d{2}\)?|문제\d+|[A-Z]{1,2}-\d+|\d{4}년|\d+차년도|\d+단계|\d+\)|^\s*\d+\.", "", cleaned)
-        nums = [n for n in NUMBER.findall(cleaned) if n.strip() and not YEARISH.match(n.strip())]
-        if not nums:
-            continue
-        numbered += 1
-        if not CITATION.search(sentence) and "NEEDS DATA" not in sentence:
-            unsourced += 1
-    cited = {i.strip() for group in CITATION.findall(text) for i in group.split(",")}
-    unknown = sorted(cited - known_ids)
-    return numbered, unsourced, unknown
+def ledger_sources(ledger: list[dict]) -> dict[str, str]:
+    keys = ("name", "value", "unit", "text", "org", "year", "baseline", "target", "quote")
+    return {r["id"]: " ".join(str(r.get(k, "")) for k in keys) for r in ledger}
 
 
 def main(argv: list[str]) -> None:
-    if len(argv) not in (5, 6):
+    if len(argv) not in (3, 4):
         raise SystemExit(__doc__)
-    source, criteria_path, cards_path, products_path = (Path(a) for a in argv[1:5])
-    reused_ledger = Path(argv[5]) if len(argv) == 6 else None
+    source, criteria_path = Path(argv[1]), Path(argv[2])
+    reused_ledger = Path(argv[3]) if len(argv) == 4 else None
     model = LocalModel(Settings.load())
     criteria_md = criteria_path.read_text(encoding="utf-8")
-    cards_md = cards_path.read_text(encoding="utf-8")
-    products_md = products_path.read_text(encoding="utf-8")
     reqs = requirement_rows(criteria_md)
+    layers = layer_conditions(criteria_md)
     original = lines(source, TARGET_LINES)
+    tech_table = lines(source, TECH_TABLE_LINES)
     out = Path(__file__).resolve().parents[1] / "data" / "spike" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True)
-
-    layers = layer_conditions(criteria_md)
-    if reused_ledger:
-        ledger = json.loads(reused_ledger.read_text(encoding="utf-8"))
-    else:
-        ledger = build_ledger(model, source)
-    (out / "ledger.json").write_text(json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
-    draft = draft_section(model, reqs, layers, ledger, cards_md, products_md)
-    (out / "draft.md").write_text(draft, encoding="utf-8")
     (out / "original.md").write_text(original, encoding="utf-8")
 
-    known = {r["id"] for r in ledger} | set(re.findall(r"\b([A-Z]{1,2}-\d+)\b", cards_md + products_md))
-    result = {f"ledger_{k}": sum(r["kind"] == k for r in ledger) for k in ("현황", "계획", "목표", "문제")}
-    for name, text in (("original", original), ("draft", draft)):
-        numbered, unsourced, unknown = unsourced_numbers(text, known)
-        verdicts = judge_requirements(model, text, reqs)
-        result[name] = {
-            "chars": len(text),
-            "requirements": verdicts,
-            "counts": {k: list(verdicts.values()).count(k) for k in ("정확", "일부", "없음")},
-            "number_sentences": numbered,
-            "unsourced_number_sentences": unsourced,
-            "unknown_citation_ids": len(unknown),
-            "needs_data": text.count("NEEDS DATA"),
-            "hype_words": sum(text.count(w) for w in HYPE_WORDS),
-            "linkage": judge_linkage(model, text),
-        }
-    result["quality"] = judge_quality(model, original, draft)
-    (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    summary = {k: v for k, v in result.items() if k != "quality"}
-    summary["quality_verdict"] = result["quality"].get("verdict")
-    for side in ("original", "draft"):
-        summary[side] = {k: v for k, v in summary[side].items() if k != "requirements"}
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
-    print(f"결과 폴더: {out}")
+    raw = json.loads(reused_ledger.read_text(encoding="utf-8")) if reused_ledger else build_ledger(model, source)
+    ledger = confirm_plan(raw)
+    (out / "ledger.json").write_text(json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
+    plan = plan_rows(ledger)
+    excluded = classify_requirements(model, reqs, ledger)
+    scope = scope_paragraph(plan, excluded)
+    draft = scope + NL + NL + draft_body(model, reqs, layers, ledger, scope, tech_table)
+    (out / "draft-raw.md").write_text(draft, encoding="utf-8")
+
+    sources = ledger_sources(ledger)
+    citation_findings = check_citations(draft, sources)
+    marked = mark_unsupported(draft, citation_findings)
+    findings = (citation_findings + check_plan_lines(marked, plan)
+                + check_tech_table(marked, parse_check_table(tech_table)))
+    exported = strip_internal_marks(marked)
+    findings += check_internal_marks(exported)
+    (out / "draft.md").write_text(marked, encoding="utf-8")
+    (out / "export.md").write_text(exported, encoding="utf-8")
+    (out / "checks.json").write_text(json.dumps([f.__dict__ for f in findings], ensure_ascii=False, indent=1), encoding="utf-8")
+
+    summary = {
+        "dropped_plan_rows": len(raw) - len(ledger),
+        "excluded_requirements": sorted(excluded),
+        "findings": {code: sum(f.code == code for f in findings) for code in ("5-2", "7-19", "7-20", "7-21", "7-23")},
+        "chars": {"original": len(original), "export": len(exported)},
+        "needs_data": marked.count("NEEDS DATA"),
+        "hype_words": sum(exported.count(w) for w in HYPE_WORDS),
+    }
+    print(json.dumps(summary, ensure_ascii=True, indent=1))
+    print(f"result folder: {out}")
 
 
 if __name__ == "__main__":
