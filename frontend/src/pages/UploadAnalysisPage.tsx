@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { IxAlert, IxBadge, IxButton, IxCard, IxFileUpload, IxTag, useIxToast } from '@interx/react-components';
+import { IxAlert, IxBadge, IxButton, IxCard, IxFileUpload, IxTag, IxTagGroup, useIxToast } from '@interx/react-components';
 import { errorMessage } from '../api/client';
 import { analyzeUpload, checkUpload } from '../api/notices';
 import type { AnalysisReport, AnalyzeMode, Check } from '../api/types';
@@ -83,9 +83,13 @@ export function UploadAnalysisPage() {
           <p className="app-text">목록에 없는 공고는 파일을 직접 올려 분석합니다. 올린 파일은 서버에 남지 않습니다. (pdf · hwp · hwpx · zip)</p>
           <div className="app-inline">
             <IxFileUpload accept=".pdf,.hwp,.hwpx,.zip" multiple size="xsmall" text="파일 고르기" onFilesChange={addFiles} />
-            {files.map((file) => (
-              <IxTag key={file.name} text={file.name} onRemove={() => setFiles(files.filter((f) => f !== file))} />
-            ))}
+            {files.length > 0 && (
+              <IxTagGroup size="small">
+                {files.map((file) => (
+                  <IxTag key={file.name} text={file.name} onRemove={() => setFiles(files.filter((f) => f !== file))} />
+                ))}
+              </IxTagGroup>
+            )}
           </div>
         </div>
       </IxCard>

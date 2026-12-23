@@ -13,6 +13,7 @@ import {
   IxInput,
   IxStepIndicator,
   IxTag,
+  IxTagGroup,
   IxTextArea,
   type IxGridColumnDef,
 } from '@interx/react-components';
@@ -133,9 +134,11 @@ function DraftStep() {
             />
             <div className="app-inline">
               <span className="app-text">근거</span>
-              {section.근거.map((source) => (
-                <IxTag key={source} text={source} />
-              ))}
+              <IxTagGroup size="small">
+                {section.근거.map((source) => (
+                  <IxTag key={source} text={source} />
+                ))}
+              </IxTagGroup>
             </div>
           </div>
         </IxCard>
