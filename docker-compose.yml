@@ -16,3 +16,8 @@ services:
     ports:
       - "127.0.0.1:8090:80"
     restart: unless-stopped
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.250.15.0/24

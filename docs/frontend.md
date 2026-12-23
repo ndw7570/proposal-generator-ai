@@ -20,7 +20,7 @@ http://localhost:5173 에서 연다. `npm install` 은 사내 npm 저장소(`@in
 
 ### Docker 로 띄우기
 
-`frontend/dist/` 를 먼저 빌드한 뒤 저장소 뿌리에서 `docker compose -p p015 up -d --build`. http://127.0.0.1:8090 (이 PC 에서만). 백엔드 컨테이너는 `backend/data/`(기밀 자료 포함)와 `backend/.env`(키)를 이미지에 넣지 않고 연결만 한다(`docker-compose.yml`, `.dockerignore`). 프론트는 nginx 가 `dist` 를 내고 `/api` 를 백엔드로 넘긴다(`docker/nginx.conf`). 사내 npm 인증이 이미지 빌드에 필요 없도록 프론트는 로컬 빌드 결과만 복사한다. 끄기: `docker compose -p p015 down`.
+`frontend/dist/` 를 먼저 빌드한 뒤 저장소 뿌리에서 `docker compose -p p015 up -d --build`. http://127.0.0.1:8090 (이 PC 에서만). 백엔드 컨테이너는 `backend/data/`(기밀 자료 포함)와 `backend/.env`(키)를 이미지에 넣지 않고 연결만 한다(`docker-compose.yml`, `.dockerignore`). 프론트는 nginx 가 `dist` 를 내고 `/api` 를 백엔드로 넘긴다(`docker/nginx.conf`). 사내 npm 인증이 이미지 빌드에 필요 없도록 프론트는 로컬 빌드 결과만 복사한다. 끄기: `docker compose -p p015 down`. 내부 네트워크는 `10.250.15.0/24` 로 고정했다. Docker 가 자동으로 `192.168.0.0/20` 을 잡으면 사내 모델 서버(192.168.0.x)와 겹쳐 백엔드가 모델을 못 부른다(ConnectError, No route to host).
 
 ## 목업 (예시 데이터 모드)
 
