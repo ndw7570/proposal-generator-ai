@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import {
   IxAlert,
   IxBadge,
@@ -207,6 +207,7 @@ function BatchGridCard<T>({ title, titleContent, footer, lockedReason, onDirtyCh
 
 export function CriteriaPage() {
   const { noticeId = '' } = useParams();
+  const navigate = useNavigate();
   const dialog = useIxDialog();
   const toast = useIxToast();
   const [scopes, setScopes] = useState<string[]>([]);
@@ -470,7 +471,15 @@ export function CriteriaPage() {
             title="확정 전 점검"
             titleContent={<IxBadge color={failures?.length ? 'danger' : 'success'} text={failures?.length ? `${failures.length}건 남음` : '통과'} />}
             headerActions={
-              criteria.상태 === '확정' ? null : (
+              criteria.상태 === '확정' ? (
+                <IxButton
+                  variant="primary"
+                  size="xsmall"
+                  icon="arrow-right"
+                  text="4단계 자사 근거로"
+                  onClick={() => navigate(`/plans/evidence/${encodeURIComponent(criteria.공고ID)}/${encodeURIComponent(criteria.범위)}`)}
+                />
+              ) : (
                 <>
                   <IxInput
                     value={confirmer}

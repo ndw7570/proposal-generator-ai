@@ -26,6 +26,9 @@ export const menuCategories: IxGnbCategory[] = [
 ];
 
 export function breadcrumbFor(pathname: string): IxBreadcrumbItem[] {
+  if (pathname.startsWith('/plans/evidence/')) {
+    return [{ label: '공고 분석' }, { label: '공고 목록', href: '/notices' }, { label: '자사 근거' }];
+  }
   if (pathname.startsWith('/plans/criteria/')) {
     return [{ label: '공고 분석' }, { label: '공고 목록', href: '/notices' }, { label: '세부 기준표' }];
   }

@@ -38,7 +38,7 @@ npm run build:mockup
 | `src/api/` | 백엔드 호출(`notices.ts`, 타입 `types.ts`). 실패하면 `ApiError` 를 던진다. `VITE_MOCK=1` 이면 `mock/server.ts` 가 대신 답한다 |
 | `src/api/planning.ts` | 백엔드가 아직 없는 기능(F6 · F7 ~ F14 · F19)의 예시 데이터 |
 | `src/components/` | INTERX 부품을 조합한 앱 공용 부품(`RubricCard` · `FileStatusCard` · `AnalyzeControls` · `VerdictBadge` · `PreviewNotice`) |
-| `src/pages/` | 화면 9개. 그리드 기능 모음: `GridLabPage`(예시 데이터 `src/api/gridSamples.ts`). 실제 API: `NoticesPage` · `NoticeDetailPage` · `UploadAnalysisPage` · `CriteriaPage`(세부 기준표, `/plans/criteria/:noticeId`, 메뉴 없이 공고 상세에서 들어감, API `src/api/criteria.ts`). 예시 데이터: `DashboardPage` · `PlanWriterPage` · `PreScorePage` · `KnowledgePage`. 화면 설계서는 P015 `design/screens.md` |
+| `src/pages/` | 화면 10개. 그리드 기능 모음: `GridLabPage`(예시 데이터 `src/api/gridSamples.ts`). 실제 API: `NoticesPage` · `NoticeDetailPage` · `UploadAnalysisPage` · `CriteriaPage`(세부 기준표, `/plans/criteria/:noticeId`, 메뉴 없이 공고 상세에서 들어감, API `src/api/criteria.ts`) · `EvidencePage`(4단계 자사 근거, `/plans/evidence/:noticeId/:scope`, 확정한 기준표 화면의 [4단계 자사 근거로]에서 들어감, API `src/api/evidence.ts`, 처음 카드는 `backend/scripts/import_evidence.py`). 예시 데이터: `DashboardPage` · `PlanWriterPage` · `PreScorePage` · `KnowledgePage`. 화면 설계서는 P015 `design/screens.md` |
 | `src/styles/app.css` | 배치용 클래스만(IXDE 토큰 사용) |
 | `scripts/copy-ix-mode-init.mjs` | `dev`·`build` 전에 패키지의 `ix-mode-init.js` 를 `public/` 으로 복사(화면 모드 깜빡임 방지, git 제외) |
 | `scripts/inline-mockup.mjs` | 목업 빌드 결과를 HTML 한 파일로 합친다 |
