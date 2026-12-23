@@ -1,0 +1,13 @@
+.git
+.venv
+.superpowers
+floorplan
+**/__pycache__
+**/node_modules
+backend/data
+backend/.env
+backend/tests
+backend/vendor
+frontend/src
+frontend/dist-mock
+*.stackdump
