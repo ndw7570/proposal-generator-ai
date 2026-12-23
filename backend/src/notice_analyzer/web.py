@@ -17,6 +17,8 @@ from .bizinfo import BizinfoClient, BizinfoError, Notice, filter_notices
 from .config import Settings
 from .criteria.repo import CriteriaRepo
 from .criteria.routes import make_criteria_router
+from .evidence.repo import EvidenceRepo
+from .evidence.routes import make_evidence_router
 from .llm import LLMClient, OpenAICompatClient
 from .pipeline import analyze_files
 from .kanana import KananaClient, check_rubric
@@ -52,7 +54,7 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
                max_bytes: int = MAX_BYTES, bizinfo=None, store: NoticeStore | None = None,
                review_client=None, review_models: list[str] | None = None, kanana_client=...,
                criteria_repo: CriteriaRepo | None = None, criteria_client: LLMClient | None = None,
-               criteria_writes_layers: bool | None = None) -> FastAPI:
+               criteria_writes_layers: bool | None = None, evidence_repo: EvidenceRepo | None = None) -> FastAPI:
     settings = Settings.load()
     if kanana_client is ...:  # None 은 "점검 끔"으로 쓰므로 기본값은 따로 둔다
         kanana_client = KananaClient(settings.kanana_base_url) if settings.kanana_base_url else None
@@ -72,6 +74,8 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
         store = NoticeStore(settings.data_dir)
     if criteria_repo is None:
         criteria_repo = CriteriaRepo(settings.data_dir / "criteria.sqlite3")
+    if evidence_repo is None:
+        evidence_repo = EvidenceRepo(settings.data_dir / "evidence.sqlite3")
     if criteria_client is None:
         if settings.criteria_llm_model:
             criteria_client = OpenAICompatClient(settings.criteria_llm_base_url or settings.llm_base_url,
@@ -101,6 +105,7 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
 
     app.include_router(make_criteria_router(criteria_repo, store, criteria_client, criteria_writes_layers,
                                             tmp_root, check_id))
+    app.include_router(make_evidence_router(evidence_repo, criteria_repo))
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
