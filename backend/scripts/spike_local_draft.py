@@ -15,14 +15,12 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import httpx
-
 from notice_analyzer.config import Settings
-from notice_analyzer.llm import parse_json_reply
 from notice_analyzer.writing.checks import (
     ACTION, PlanRow, check_citations, check_internal_marks, check_plan_lines, check_tech_table,
     mark_unsupported, parse_check_table, strip_internal_marks,
 )
+from notice_analyzer.writing.local_model import LocalModel
 from notice_analyzer.writing.scope import scope_paragraph
 
 TARGET_LINES = (467, 557)
@@ -34,40 +32,6 @@ SECTION_TITLE = "Ⅱ-1 AI 응용제품 신속 상용화 계획 - 구현 범위 �
 ASSIGNED = ["R06", "R09", "R10", "R22", "R23", "R24", "R26", "R27", "R28", "R29", "R30", "R31", "R32"]
 CHUNK_CHARS = 8000
 HYPE_WORDS = ["극대화", "근본적", "보장", "업계 최고", "획기적", "혁신적인", "완벽", "최초", "최고 수준"]
-PRIVATE_HOST = re.compile(r"//(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost|127\.)")
-
-
-class LocalModel:
-    def __init__(self, settings: Settings):
-        if not PRIVATE_HOST.search(settings.llm_base_url):
-            raise SystemExit("LLM_BASE_URL 이 사내 · 로컬 주소가 아니다. 고객 자료는 로컬 모델로만 보낸다")
-        self.url = re.sub(r"/v1/?$", "", settings.llm_base_url.rstrip("/")) + "/api/chat"
-        self.model = settings.llm_model
-        self.http = httpx.Client(timeout=1800)
-
-    def ask(self, system: str, user: str) -> str:
-        body = {
-            "model": self.model,
-            "stream": False,
-            "think": False,
-            "options": {"temperature": 0, "num_ctx": 32768, "num_predict": 8192},
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        }
-        r = self.http.post(self.url, json=body)
-        r.raise_for_status()
-        reply = r.json()["message"]["content"] or ""
-        if not reply.strip():
-            raise RuntimeError("로컬 모델이 빈 답을 줬다")
-        return reply
-
-    def ask_json(self, system: str, user: str) -> dict:
-        last = None
-        for _ in range(2):
-            try:
-                return parse_json_reply(self.ask(system, user))
-            except ValueError as e:
-                last = e
-        raise RuntimeError(f"JSON 답을 두 번 못 받았다: {last}")
 
 
 def lines(path: Path, span: tuple[int, int]) -> str:
@@ -222,7 +186,8 @@ def main(argv: list[str]) -> None:
         raise SystemExit(__doc__)
     source, criteria_path = Path(argv[1]), Path(argv[2])
     reused_ledger = Path(argv[3]) if len(argv) == 4 else None
-    model = LocalModel(Settings.load())
+    settings = Settings.load()
+    model = LocalModel(settings.llm_base_url, settings.llm_model)
     criteria_md = criteria_path.read_text(encoding="utf-8")
     reqs = requirement_rows(criteria_md)
     layers = layer_conditions(criteria_md)
