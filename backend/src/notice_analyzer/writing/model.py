@@ -47,3 +47,13 @@ class LedgerRow(BaseModel):
     상태: LedgerStatus = "AI 추출 · 미확인"
     확인자: str = ""
     확인일: str = ""
+
+
+class SectionDraft(BaseModel):
+    섹션: str
+    본문: str
+    잠금: bool = False
+    고친사람: str = ""
+    생성시각: str = ""
+    제외: dict[str, str] = {}
+    다시확인: bool = False
