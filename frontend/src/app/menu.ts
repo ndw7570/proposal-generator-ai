@@ -27,6 +27,12 @@ export const menuCategories: IxGnbCategory[] = [
 ];
 
 export function breadcrumbFor(pathname: string): IxBreadcrumbItem[] {
+  if (pathname === '/plans/write/sample') {
+    return [{ label: '계획서' }, { label: '계획서 작성', href: '/plans/write' }, { label: '예시 화면' }];
+  }
+  if (pathname.startsWith('/plans/write/')) {
+    return [{ label: '계획서' }, { label: '계획서 작성', href: '/plans/write' }, { label: '사업' }];
+  }
   if (pathname.startsWith('/plans/evidence/')) {
     return [{ label: '공고 분석' }, { label: '공고 목록', href: '/notices' }, { label: '자사 근거' }];
   }

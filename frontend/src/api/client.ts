@@ -22,6 +22,7 @@ async function readError(path: string, response: Response): Promise<ApiError> {
     const parsed = JSON.parse(text) as { detail?: unknown };
     if (typeof parsed.detail === 'string') detail = parsed.detail;
     else if (isFailures(parsed.detail)) detail = parsed.detail.failures.join(' / ');
+    else if (Array.isArray(parsed.detail) && parsed.detail.every((item) => typeof item === 'string')) detail = parsed.detail.join(' / ');
   } catch {
     detail = text;
   }

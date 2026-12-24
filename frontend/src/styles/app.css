@@ -51,3 +51,9 @@
   margin: 0;
   font-size: var(--ixde-pc-font-size-body-small);
 }
+
+.app-doc {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: keep-all;
+}

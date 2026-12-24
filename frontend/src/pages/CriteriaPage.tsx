@@ -472,13 +472,21 @@ export function CriteriaPage() {
             titleContent={<IxBadge color={failures?.length ? 'danger' : 'success'} text={failures?.length ? `${failures.length}건 남음` : '통과'} />}
             headerActions={
               criteria.상태 === '확정' ? (
-                <IxButton
-                  variant="primary"
-                  size="xsmall"
-                  icon="arrow-right"
-                  text="4단계 자사 근거로"
-                  onClick={() => navigate(`/plans/evidence/${encodeURIComponent(criteria.공고ID)}/${encodeURIComponent(criteria.범위)}`)}
-                />
+                <>
+                  <IxButton
+                    variant="secondary"
+                    size="xsmall"
+                    text="4단계 자사 근거로"
+                    onClick={() => navigate(`/plans/evidence/${encodeURIComponent(criteria.공고ID)}/${encodeURIComponent(criteria.범위)}`)}
+                  />
+                  <IxButton
+                    variant="primary"
+                    size="xsmall"
+                    icon="arrow-right"
+                    text="2단계 목차로"
+                    onClick={() => navigate(`/plans/write/${encodeURIComponent(criteria.공고ID)}/${encodeURIComponent(criteria.범위)}`)}
+                  />
+                </>
               ) : (
                 <>
                   <IxInput
@@ -507,9 +515,14 @@ export function CriteriaPage() {
             <div className="app-stack">
               {unsaved && <IxAlert variant="information" message={`${UNSAVED_REASON}. 그 표를 저장하거나 취소해야 다른 표를 편집하거나 확정할 수 있습니다.`} />}
               {criteria.상태 === '확정' && (
-                <IxAlert variant="success" message={`확정본입니다 (판 ${criteria.판}, 확정자 ${criteria.확정자}, ${criteria.확정일}). 고치면 새 판(초안)이 생깁니다.`} />
+                <IxAlert
+                  variant="success"
+                  message={`확정본입니다 (판 ${criteria.판}, 확정자 ${criteria.확정자}, ${criteria.확정일}). 고치면 새 판(초안)이 생깁니다.`}
+                />
               )}
-              {failures?.map((failure) => <IxAlert key={failure} variant="warning" message={failure} />)}
+              {failures?.map((failure) => (
+                <IxAlert key={failure} variant="warning" message={failure} />
+              ))}
               {failures?.length === 0 && criteria.상태 !== '확정' && (
                 <IxAlert variant="success" message="끝 기준을 모두 통과했습니다. 확정자를 입력하고 [확정]을 누르세요." />
               )}
@@ -519,7 +532,9 @@ export function CriteriaPage() {
           <BatchGridCard<RequirementRow>
             title="요구 문장"
             titleContent={<IxBadge color="information" text={`${liveRequirements}개`} />}
-            footer={<span className="app-text">행을 지우면 삭제 표시로 바뀌어 흐리게 남고, 번호는 다시 쓰지 않는다. 담당이 「기타」인 행은 오류로 표시한다.</span>}
+            footer={
+              <span className="app-text">행을 지우면 삭제 표시로 바뀌어 흐리게 남고, 번호는 다시 쓰지 않는다. 담당이 「기타」인 행은 오류로 표시한다.</span>
+            }
             items={requirementRows}
             rowKey={(row) => row.번호}
             columns={requirementColumns}
@@ -538,7 +553,9 @@ export function CriteriaPage() {
           <BatchGridCard<CriteriaItem>
             title="배점 · 층 기준 (S1 ~ S9)"
             titleContent={<IxBadge color={Math.abs(scoreTotal - 100) > 0.05 ? 'danger' : 'success'} text={`합계 ${scoreTotal}`} />}
-            footer={<span className="app-text">층 기준(① 있다 · ② 이어진다 · ③ 맞는다)은 로컬 모델로 초안을 만들면 비어 있으니 사람이 이 공고의 말로 쓴다.</span>}
+            footer={
+              <span className="app-text">층 기준(① 있다 · ② 이어진다 · ③ 맞는다)은 로컬 모델로 초안을 만들면 비어 있으니 사람이 이 공고의 말로 쓴다.</span>
+            }
             items={criteria.항목}
             rowKey={(row) => row.코드}
             columns={itemColumns}
