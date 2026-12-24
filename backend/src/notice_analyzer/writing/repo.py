@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from .ledger import add_extracted, id_number, next_id
-from .model import LedgerRow, SectionDraft, Toc
+from .model import LedgerRow, Preview, SectionDraft, Toc
 
 SCHEMA = [
     "CREATE TABLE IF NOT EXISTS tocs (공고ID TEXT, 범위 TEXT, body TEXT NOT NULL, PRIMARY KEY (공고ID, 범위))",
@@ -123,6 +123,17 @@ class WritingRepo:
         with self._connect() as conn:
             conn.execute("INSERT OR REPLACE INTO sources VALUES (?,?,?,?,?)", (nid, scope, 이름, 종류, text))
             conn.commit()
+
+    def preview(self, nid: str, scope: str) -> Preview | None:
+        with self._connect() as conn:
+            found = conn.execute("SELECT body FROM previews WHERE 공고ID=? AND 범위=?", (nid, scope)).fetchone()
+        return Preview.model_validate_json(found[0]) if found else None
+
+    def save_preview(self, nid: str, scope: str, preview: Preview) -> Preview:
+        with self._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO previews VALUES (?,?,?)", (nid, scope, _dump(preview)))
+            conn.commit()
+        return preview
 
 
 def _highest(conn, nid: str, scope: str, kind: str) -> int:

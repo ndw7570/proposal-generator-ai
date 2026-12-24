@@ -58,7 +58,8 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
                review_client=None, review_models: list[str] | None = None, kanana_client=...,
                criteria_repo: CriteriaRepo | None = None, criteria_client: LLMClient | None = None,
                criteria_writes_layers: bool | None = None, evidence_repo: EvidenceRepo | None = None,
-               writing_repo: WritingRepo | None = None, writing_model=None) -> FastAPI:
+               writing_repo: WritingRepo | None = None, writing_model=None,
+               writing_start=None) -> FastAPI:
     settings = Settings.load()
     if kanana_client is ...:  # None 은 "점검 끔"으로 쓰므로 기본값은 따로 둔다
         kanana_client = KananaClient(settings.kanana_base_url) if settings.kanana_base_url else None
@@ -115,7 +116,8 @@ def create_app(client: LLMClient | None = None, tmp_root: Path | None = None,
     app.include_router(make_criteria_router(criteria_repo, store, criteria_client, criteria_writes_layers,
                                             tmp_root, check_id))
     app.include_router(make_evidence_router(evidence_repo, criteria_repo))
-    app.include_router(make_writing_router(writing_repo, criteria_repo, evidence_repo, writing_model, tmp_root))
+    app.include_router(make_writing_router(writing_repo, criteria_repo, evidence_repo, writing_model, tmp_root,
+                                           start=writing_start))
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:

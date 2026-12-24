@@ -8,6 +8,7 @@ from notice_analyzer.evidence.repo import EvidenceRepo
 from notice_analyzer.store import NoticeStore
 from notice_analyzer.web import create_app
 from notice_analyzer.writing.local_model import LocalModel
+from notice_analyzer.writing.model import LedgerRow
 from notice_analyzer.writing.repo import WritingRepo
 
 PID = "PBLN_000000000128191"
@@ -104,3 +105,49 @@ def test_bad_file_and_public_model(setup, tmp_path):
                         writing_model=lambda: LocalModel("https://api.example.com/v1", "m"), tmp_root=tmp_path)
     files = [("files", ("구상.txt", "내용".encode(), "text/plain"))]
     assert TestClient(public).post(f"{BASE}/ledger/files", params={"종류": "계획"}, files=files).status_code == 503
+
+
+class EmptyPlanModel(FakeModel):
+    def ask(self, system, user):
+        return "- 불량률 3.2% [근거 B-01]"
+
+
+def test_preview_runs_without_confirmation_and_changes_nothing(tmp_path):
+    crit = CriteriaRepo(tmp_path / "c.sqlite3")
+    evidence = EvidenceRepo(tmp_path / "e.sqlite3")
+    evidence.upsert_cards([], [ProductCard(id="P-01", 대표이름="Alpha.AI", 한줄설명="추천", 출처="L2")])
+    writing = WritingRepo(tmp_path / "w.sqlite3")
+    app = create_app(client=NoLLM(), store=NoticeStore(tmp_path / "n"), criteria_repo=crit, criteria_client=NoLLM(),
+                     evidence_repo=evidence, kanana_client=None, writing_repo=writing, writing_model=EmptyPlanModel,
+                     tmp_root=tmp_path, writing_start=lambda job: job())
+    client = TestClient(app)
+    assert client.post(f"{BASE}/preview").status_code == 404
+    crit.save(criteria())
+    writing.add_rows(PID, SCOPE, [LedgerRow(종류="현황", 이름="불량률", 값="3.2", 단위="%", 출처="f")])
+    started = client.post(f"{BASE}/preview").json()
+    assert started["상태"] == "진행 중" and started["표시"] == "미확인 초안"
+    done = client.get(f"{BASE}/preview").json()
+    assert done["상태"] == "완료" and [s["섹션"] for s in done["섹션"]] == ["1", "2"]
+    s2 = done["섹션"][1]
+    assert "NEEDS DATA(사업 구상 없음)" in s2["본문"]
+    assert s2["미확인값"] == 1 and s2["AI기본값"] == 3
+    assert writing.rows(PID, SCOPE)[0].상태 == "AI 추출 · 미확인"
+    assert writing.drafts(PID, SCOPE) == [] and writing.toc(PID, SCOPE) is None
+    assert evidence.pins(PID, SCOPE) == []
+
+
+def test_preview_failure_is_recorded(tmp_path):
+    class Broken(FakeModel):
+        def ask(self, system, user):
+            raise RuntimeError("모델 꺼짐")
+
+    crit = CriteriaRepo(tmp_path / "c.sqlite3")
+    crit.save(criteria())
+    writing = WritingRepo(tmp_path / "w.sqlite3")
+    app = create_app(client=NoLLM(), store=NoticeStore(tmp_path / "n"), criteria_repo=crit, criteria_client=NoLLM(),
+                     evidence_repo=EvidenceRepo(tmp_path / "e.sqlite3"), kanana_client=None, writing_repo=writing,
+                     writing_model=Broken, tmp_root=tmp_path, writing_start=lambda job: job())
+    client = TestClient(app)
+    client.post(f"{BASE}/preview")
+    failed = client.get(f"{BASE}/preview").json()
+    assert failed["상태"] == "실패" and "모델 꺼짐" in failed["오류"]

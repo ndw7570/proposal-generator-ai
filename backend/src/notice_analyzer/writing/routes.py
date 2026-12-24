@@ -1,4 +1,5 @@
 import tempfile
+import threading
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
@@ -13,11 +14,13 @@ from ..criteria.model import Criteria
 from ..criteria.repo import CriteriaRepo
 from ..evidence.model import CaseCard, ProductCard
 from ..evidence.repo import EvidenceRepo, exit_failures as evidence_exit_failures
+from ..evidence.score import Context, recommend
 from ..extract import extract_text
 from .draft import card_sources, write_section
 from .ledger import confirm, extract_current, extract_plan, ledger_exit_failures
 from .local_model import NotLocal, TextModel
-from .model import LedgerRow, Section, SectionDraft, Toc
+from .model import LedgerRow, Preview, Section, SectionDraft, Toc
+from .preview import CardPick, preview_section
 from .repo import WritingRepo
 from .review import ReviewItem, export_markdown, review
 from .toc import build_toc, toc_exit_failures, unassigned
@@ -94,8 +97,13 @@ def _read_upload(f: UploadFile, tmp: Path) -> tuple[str, str]:
 
 def make_writing_router(repo: WritingRepo, criteria: CriteriaRepo, evidence: EvidenceRepo,
                         model_factory: Callable[[], TextModel], tmp_root: Path | None = None,
-                        today: Callable[[], date] = date.today) -> APIRouter:
+                        today: Callable[[], date] = date.today,
+                        start: Callable[[Callable[[], None]], None] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/writing")
+    running: set[tuple[str, str]] = set()
+    if start is None:
+        def start(job: Callable[[], None]) -> None:
+            threading.Thread(target=job, daemon=True).start()
 
     def confirmed(nid: str, scope: str) -> Criteria:
         found = criteria.latest(nid, scope)
@@ -304,5 +312,61 @@ def make_writing_router(repo: WritingRepo, criteria: CriteriaRepo, evidence: Evi
                                datetime.now().strftime("%Y-%m-%d %H:%M"))
         return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
                                  headers={"Content-Disposition": "attachment; filename=export.md"})
+
+    def card_pick(nid: str, scope: str, section: Section) -> CardPick:
+        pins = evidence.pins(nid, scope)
+        cases, products = evidence.cases(), evidence.products()
+        project = evidence.project(nid, scope)
+        chosen: set[str] = set()
+        recommended = 0
+        for rid in section.요구:
+            pinned = {p.card_id for p in pins if p.R == rid}
+            setting = evidence.requirement(nid, scope, rid)
+            if pinned:
+                chosen |= pinned
+            elif not setting.근거없음:
+                ctx = Context(고객=project.고객, 산업=project.산업, 공정=project.공정, 문제유형=setting.문제유형)
+                top = recommend(cases, products, ctx)[:1]
+                chosen |= {t.id for t in top}
+                recommended += len(top)
+        return CardPick(card_sources([c for c in cases if c.id in chosen], [p for p in products if p.id in chosen]), recommended)
+
+    @router.post("/{nid}/{scope}/preview")
+    def start_preview(nid: str, scope: str) -> Preview:
+        c = criteria.latest(nid, scope)
+        if c is None:
+            raise HTTPException(404, "세부 기준표가 없습니다. 1단계 기준표 초안부터 만드세요")
+        key = (nid, scope)
+        if key in running:
+            raise HTTPException(409, "미리보기를 이미 만드는 중입니다")
+        saved = repo.toc(nid, scope)
+        toc = saved or build_toc(c)
+        ledger = repo.rows(nid, scope)
+        llm = model()
+        preview = repo.save_preview(nid, scope, Preview(만든시각=datetime.now().isoformat(timespec="seconds"),
+                                                        전체섹션=len(toc.섹션)))
+        running.add(key)
+
+        def job() -> None:
+            current = preview
+            try:
+                for section in toc.섹션:
+                    done = preview_section(llm, section, c, ledger, card_pick(nid, scope, section), saved is not None)
+                    current = repo.save_preview(nid, scope, current.model_copy(update={"섹션": [*current.섹션, done]}))
+                repo.save_preview(nid, scope, current.model_copy(update={"상태": "완료"}))
+            except Exception as e:
+                repo.save_preview(nid, scope, current.model_copy(update={"상태": "실패", "오류": f"{type(e).__name__}: {e}"}))
+            finally:
+                running.discard(key)
+
+        start(job)
+        return preview
+
+    @router.get("/{nid}/{scope}/preview")
+    def get_preview(nid: str, scope: str) -> Preview:
+        found = repo.preview(nid, scope)
+        if found is None:
+            raise HTTPException(404, "아직 만든 미리보기가 없습니다")
+        return found
 
     return router

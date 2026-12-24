@@ -57,3 +57,24 @@ class SectionDraft(BaseModel):
     생성시각: str = ""
     제외: dict[str, str] = {}
     다시확인: bool = False
+
+
+PREVIEW_MARK = "미확인 초안"
+
+
+class PreviewSection(BaseModel):
+    섹션: str
+    제목: str
+    본문: str
+    NEEDS_DATA: int
+    미확인값: int
+    AI기본값: int
+
+
+class Preview(BaseModel):
+    만든시각: str
+    상태: Literal["진행 중", "완료", "실패"] = "진행 중"
+    오류: str = ""
+    전체섹션: int
+    섹션: list[PreviewSection] = []
+    표시: Literal["미확인 초안"] = PREVIEW_MARK
