@@ -51,7 +51,8 @@ def _card_row(card: CaseCard | ProductCard) -> str:
         claim = mask(" ".join(x for x in (card.주장, card.효과수치) if x), card)
     else:
         claim = f"{card.대표이름}: {card.한줄설명}"
-    return f"| {card.id} | {claim} | {card.출처} | {card.확인상태} |"
+    source = mask(card.출처, card) if isinstance(card, CaseCard) else card.출처
+    return f"| {card.id} | {claim} | {source} | {card.확인상태} |"
 
 
 def export_markdown(drafts: list[SectionDraft], toc: Toc, ledger: list[LedgerRow], cards_used: list[CaseCard | ProductCard],

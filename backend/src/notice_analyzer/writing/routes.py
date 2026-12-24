@@ -17,7 +17,7 @@ from ..evidence.repo import EvidenceRepo, exit_failures as evidence_exit_failure
 from ..evidence.score import Context, recommend
 from ..extract import extract_text
 from .draft import card_sources, write_section
-from .ledger import confirm, extract_current, extract_plan, ledger_exit_failures
+from .ledger import confirm, conflicting, extract_current, extract_plan, ledger_exit_failures
 from .local_model import NotLocal, TextModel
 from .model import LedgerRow, Preview, Section, SectionDraft, Toc
 from .preview import CardPick, preview_section
@@ -44,6 +44,7 @@ class TocView(BaseModel):
     저장됨: bool
     자리없는요구: list[str]
     실패: list[str]
+    다시확인: bool = False
 
 
 class PersonRequest(BaseModel):
@@ -85,7 +86,10 @@ def _read_upload(f: UploadFile, tmp: Path) -> tuple[str, str]:
     path = tmp / name
     path.write_bytes(f.file.read())
     if path.suffix.lower() in TEXT_SUFFIXES:
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(422, f"{name}: 인코딩이 UTF-8 이 아니다. UTF-8 로 저장해 다시 올리세요")
         if not text.strip():
             raise HTTPException(422, f"{name}: 글자 없음")
         return name, text
@@ -106,15 +110,16 @@ def make_writing_router(repo: WritingRepo, criteria: CriteriaRepo, evidence: Evi
             threading.Thread(target=job, daemon=True).start()
 
     def confirmed(nid: str, scope: str) -> Criteria:
-        found = criteria.latest(nid, scope)
-        if found is None or found.상태 != "확정":
+        found = [c for c in criteria.versions(nid, scope) if c.상태 == "확정"]
+        if not found:
             raise HTTPException(409, NOT_CONFIRMED)
-        return found
+        return found[-1]
 
     def toc_view(nid: str, scope: str, c: Criteria) -> TocView:
         saved = repo.toc(nid, scope)
         toc = saved or build_toc(c)
-        return TocView(목차=toc, 저장됨=saved is not None, 자리없는요구=unassigned(toc, c), 실패=toc_exit_failures(toc, c))
+        return TocView(목차=toc, 저장됨=saved is not None, 자리없는요구=unassigned(toc, c), 실패=toc_exit_failures(toc, c),
+                       다시확인=saved is not None and saved.기준표판 != c.판)
 
     def confirmed_toc(nid: str, scope: str) -> Toc:
         confirmed(nid, scope)
@@ -196,9 +201,9 @@ def make_writing_router(repo: WritingRepo, criteria: CriteriaRepo, evidence: Evi
             texts = [_read_upload(f, Path(tmp)) for f in files]
         llm = model()
         extractor = extract_current if 종류 == "현황" else extract_plan
-        for name, text in texts:
+        extracted = [(name, text, call_model(lambda: extractor(llm, text, name))) for name, text in texts]
+        for name, text, rows in extracted:
             repo.add_source(nid, scope, name, 종류, text)
-            rows = call_model(lambda: extractor(llm, text, name))
             repo.add_rows(nid, scope, [r.model_copy(update={"섹션": section_for(toc, r.종류)}) for r in rows])
         return ledger_view(nid, scope)
 
@@ -241,6 +246,8 @@ def make_writing_router(repo: WritingRepo, criteria: CriteriaRepo, evidence: Evi
         row = next((r for r in repo.rows(nid, scope) if r.id == row_id), None)
         if row is None:
             raise HTTPException(404, f"장부 줄이 없다: {row_id}")
+        if row.상태 == "충돌" and conflicting(repo.rows(nid, scope), row):
+            raise HTTPException(409, f"{row.id}: 값이 다른 같은 빈칸이 남아 있습니다. 맞지 않는 줄을 지운 뒤 확인하세요")
         try:
             done = confirm(row, body.이름, today().isoformat())
         except ValueError as e:
@@ -367,6 +374,8 @@ def make_writing_router(repo: WritingRepo, criteria: CriteriaRepo, evidence: Evi
         found = repo.preview(nid, scope)
         if found is None:
             raise HTTPException(404, "아직 만든 미리보기가 없습니다")
+        if found.상태 == "진행 중" and (nid, scope) not in running:
+            return found.model_copy(update={"상태": "실패", "오류": "중단됨(서버가 다시 켜졌거나 작업이 끊겼습니다). 다시 만드세요"})
         return found
 
     return router

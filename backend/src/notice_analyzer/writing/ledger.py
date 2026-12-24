@@ -26,6 +26,11 @@ def add_extracted(rows: list[LedgerRow], new: list[LedgerRow]) -> list[LedgerRow
     return merged
 
 
+def conflicting(rows: list[LedgerRow], row: LedgerRow) -> bool:
+    return any(r.id != row.id and r.종류 == row.종류 and _key(r.이름) == _key(row.이름) and r.값.strip() != row.값.strip()
+               for r in rows)
+
+
 def confirm(row: LedgerRow, 확인자: str, 오늘: str) -> LedgerRow:
     if not row.출처.strip():
         raise ValueError(f"{row.id}: 출처가 없어 확인할 수 없다")

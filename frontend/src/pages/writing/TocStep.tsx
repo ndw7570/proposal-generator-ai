@@ -85,6 +85,7 @@ export function TocStep({ noticeId, scope, person, onError }: StepProps) {
   ];
 
   const confirmed = toc.상태 === '확정';
+  const dirty = JSON.stringify(toc) !== JSON.stringify(view.목차);
 
   return (
     <div className="app-stack">
@@ -106,7 +107,8 @@ export function TocStep({ noticeId, scope, person, onError }: StepProps) {
               size="xsmall"
               icon="check"
               text="목차 확정"
-              disabled={confirmed}
+              disabled={confirmed || dirty}
+              title={dirty ? '고친 내용을 먼저 [목차 저장]하세요' : undefined}
               onClick={() => void run(() => confirmToc(noticeId, scope, person), '목차를 확정했습니다')}
             />
           </>
@@ -116,6 +118,8 @@ export function TocStep({ noticeId, scope, person, onError }: StepProps) {
         <IxGrid caption="목차" items={toc.섹션} rowKey={(row) => row.번호} columns={columns} activeItem={active} onActiveItemChange={setActive} />
       </IxCardGrid>
 
+      {view.다시확인 && <IxAlert variant="warning" message="세부 기준표가 새 판으로 확정됐습니다. 목차의 배정 요구와 분량을 다시 확인하고 저장하세요." />}
+      {dirty && <IxAlert variant="information" message="고친 내용이 아직 저장되지 않았습니다. [목차 저장]을 눌러야 확정할 수 있습니다." />}
       {view.자리없는요구.length > 0 && (
         <IxAlert
           variant="warning"

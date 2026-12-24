@@ -1,11 +1,13 @@
+import ipaddress
 import re
 from typing import Protocol
+from urllib.parse import urlparse
 
 import httpx
 
 from ..llm import parse_json_reply
 
-PRIVATE_HOST = re.compile(r"//(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost|127\.)")
+LOCAL_NAMES = {"localhost", "host.docker.internal"}
 TIMEOUT_SECONDS = 1800
 
 
@@ -19,9 +21,20 @@ class TextModel(Protocol):
     def ask_json(self, system: str, user: str) -> dict: ...
 
 
+def is_local(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    if host in LOCAL_NAMES:
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback
+
+
 class LocalModel:
     def __init__(self, base_url: str, model: str, transport: httpx.BaseTransport | None = None):
-        if not PRIVATE_HOST.search(base_url):
+        if not is_local(base_url):
             raise NotLocal("고객 자료는 로컬 모델로만 보낸다. LLM_BASE_URL 이 사내 · 로컬 주소가 아니다")
         self.url = re.sub(r"/v1/?$", "", base_url.rstrip("/")) + "/api/chat"
         self.model = model

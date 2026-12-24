@@ -37,6 +37,7 @@ export interface TocView {
   저장됨: boolean;
   자리없는요구: string[];
   실패: string[];
+  다시확인: boolean;
 }
 
 export interface LedgerRow {

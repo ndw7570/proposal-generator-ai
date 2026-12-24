@@ -38,7 +38,7 @@ def ledger_sources(ledger: list[LedgerRow]) -> dict[str, str]:
 
 
 def card_sources(cases: list[CaseCard], products: list[ProductCard]) -> dict[str, str]:
-    sources = {c.id: " ".join([mask(c.주장, c), mask(c.효과수치, c), c.규모, c.출처]) for c in cases}
+    sources = {c.id: mask(" ".join([c.주장, c.효과수치, c.규모, c.출처]), c) for c in cases}
     sources |= {p.id: " ".join([p.대표이름, p.한줄설명, p.제품수치, *p.다른이름]) for p in products}
     return sources
 
