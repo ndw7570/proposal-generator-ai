@@ -24,3 +24,26 @@ class Toc(BaseModel):
     상태: Literal["초안", "확정"] = "초안"
     확정자: str = ""
     확정일: str = ""
+
+
+LedgerKind = Literal["현황", "계획", "목표"]
+LedgerStatus = Literal["확인됨", "AI 추출 · 미확인", "NEEDS DATA", "충돌"]
+ID_PREFIX = {"현황": "B", "계획": "C", "목표": "T"}
+
+
+class LedgerRow(BaseModel):
+    id: str = ""
+    종류: LedgerKind
+    구분: str = ""
+    이름: str
+    값: str = ""
+    단위: str = ""
+    뜻: str = ""
+    수행기관: str = ""
+    연차: str = ""
+    섹션: str = ""
+    출처: str = ""
+    원문: str = ""
+    상태: LedgerStatus = "AI 추출 · 미확인"
+    확인자: str = ""
+    확인일: str = ""
