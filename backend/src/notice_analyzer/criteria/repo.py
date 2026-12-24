@@ -91,6 +91,11 @@ class CriteriaRepo:
             ).fetchall()
         return [r["범위"] for r in rows]
 
+    def all_scopes(self) -> list[tuple[str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT DISTINCT 공고ID, 범위 FROM criteria ORDER BY 공고ID, 범위").fetchall()
+        return [(r["공고ID"], r["범위"]) for r in rows]
+
     def confirm(self, 공고ID: str, 범위: str, 확정자: str, 확정일: str) -> Criteria:
         with self._connect() as conn:
             row = _latest_row(conn, 공고ID, 범위)
