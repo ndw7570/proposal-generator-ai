@@ -47,18 +47,34 @@ export function WritingPage() {
               size="xsmall"
               icon={previewing ? 'list-numbers' : 'eye'}
               text={previewing ? '단계로 돌아가기' : '초안 미리보기'}
-              onClick={() => setPreviewing(!previewing)}
+              onClick={() => {
+                setError(null);
+                setPreviewing(!previewing);
+              }}
             />
             {!previewing && (
               <>
-                <IxButton variant="tertiary" size="xsmall" icon="chevron-left" text="이전" disabled={step === 0} onClick={() => setStep(step - 1)} />
+                <IxButton
+                  variant="tertiary"
+                  size="xsmall"
+                  icon="chevron-left"
+                  text="이전"
+                  disabled={step === 0}
+                  onClick={() => {
+                    setError(null);
+                    setStep(step - 1);
+                  }}
+                />
                 <IxButton
                   variant="primary"
                   size="xsmall"
                   icon="chevron-right"
                   text="다음"
                   disabled={step === steps.length - 1}
-                  onClick={() => setStep(step + 1)}
+                  onClick={() => {
+                    setError(null);
+                    setStep(step + 1);
+                  }}
                 />
               </>
             )}

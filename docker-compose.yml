@@ -6,6 +6,8 @@ services:
     volumes:
       - ./backend/data:/app/data
       - ./backend/.env:/app/.env:ro
+    environment:
+      TZ: Asia/Seoul
     restart: unless-stopped
   frontend:
     build:
